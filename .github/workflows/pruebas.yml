@@ -1,0 +1,44 @@
+name: Pruebas
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Pruebas unitarias de Python
+        run: python -m unittest discover -s tests -v
+
+      - name: Pruebas HTTP con SQLite temporal
+        if: ${{ hashFiles('pruebas/test_local.py') != '' }}
+        run: python -m unittest discover -s pruebas -v
+
+      - uses: actions/setup-node@v6
+        if: ${{ hashFiles('backend/package-lock.json') != '' }}
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Pruebas unitarias de Node.js
+        if: ${{ hashFiles('backend/package-lock.json') != '' }}
+        working-directory: backend
+        run: |
+          npm ci
+          npm test
