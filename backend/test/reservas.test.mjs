@@ -2,7 +2,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { mockClient } from "aws-sdk-client-mock";
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
-import { SchedulerClient, CreateScheduleCommand } from "@aws-sdk/client-scheduler";
+import { SchedulerClient, CreateScheduleCommand, DeleteScheduleCommand } from "@aws-sdk/client-scheduler";
 
 Object.assign(process.env, {
   TABLA_CATALOGO: "catalogo", TABLA_RESERVAS: "reservas", ORIGIN_SECRET: "s",
@@ -73,4 +73,59 @@ test("disponibilidad marca reservadas y cerradas", async () => {
   assert.equal(horas.find((h) => h.hora === 20).motivo, "reservada");
   assert.equal(horas.find((h) => h.hora === 21).motivo, "cerrada");
   assert.equal(horas.find((h) => h.hora === 19).libre, true);
+});
+
+const reservaConfirmada = {
+  id: "r1", clienteId: "u1", estado: "CONFIRMADA",
+  complejoId: "c1", canchaId: "k1", fecha: manana, hora: 20,
+};
+
+test("reprogramar libera el horario anterior y sustituye el recordatorio", async () => {
+  ddbMock.on(GetCommand, { TableName: "reservas" }).resolves({ Item: reservaConfirmada });
+  ddbMock.on(GetCommand, { TableName: "catalogo" }).resolves({ Item: cancha });
+  ddbMock.on(TransactWriteCommand).resolves({});
+  schedMock.on(DeleteScheduleCommand).resolves({});
+  schedMock.on(CreateScheduleCommand).resolves({});
+
+  const r = await handler(evento("PUT /api/reservas/{id}", { fecha: manana, hora: 21 }, { id: "r1" }));
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal(JSON.parse(r.body).reserva.hora, 21);
+
+  const [anterior, nuevo, reserva] = ddbMock.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems;
+  assert.equal(anterior.Delete.Key.sk, "HORA#20");
+  assert.equal(nuevo.Put.Item.sk, "HORA#21");
+  assert.equal(nuevo.Put.ConditionExpression, "attribute_not_exists(pk)");
+  assert.equal(reserva.Update.ExpressionAttributeValues[":h"], 21);
+  assert.equal(schedMock.commandCalls(DeleteScheduleCommand)[0].args[0].input.Name, "rec-r1");
+  assert.equal(schedMock.commandCalls(CreateScheduleCommand)[0].args[0].input.ScheduleExpression, `at(${manana}T19:00:00)`);
+});
+
+test("reprogramar a un horario ocupado conserva el recordatorio anterior", async () => {
+  ddbMock.on(GetCommand, { TableName: "reservas" }).resolves({ Item: reservaConfirmada });
+  ddbMock.on(GetCommand, { TableName: "catalogo" }).resolves({ Item: cancha });
+  const conflicto = new Error("El horario ya está ocupado");
+  conflicto.name = "TransactionCanceledException";
+  ddbMock.on(TransactWriteCommand).rejects(conflicto);
+
+  const r = await handler(evento("PUT /api/reservas/{id}", { fecha: manana, hora: 21 }, { id: "r1" }));
+  assert.equal(r.statusCode, 409);
+  assert.equal(schedMock.calls().length, 0);
+});
+
+test("cancelar libera el horario aunque el recordatorio ya no exista", async () => {
+  ddbMock.on(GetCommand).resolves({ Item: reservaConfirmada });
+  ddbMock.on(TransactWriteCommand).resolves({});
+  const ausente = new Error("El recordatorio ya no existe");
+  ausente.name = "ResourceNotFoundException";
+  schedMock.on(DeleteScheduleCommand).rejects(ausente);
+
+  const r = await handler(evento("DELETE /api/reservas/{id}", null, { id: "r1" }));
+  assert.equal(r.statusCode, 200, r.body);
+  assert.deepEqual(JSON.parse(r.body), { ok: true });
+
+  const [horario, reserva] = ddbMock.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems;
+  assert.equal(horario.Delete.Key.sk, "HORA#20");
+  assert.equal(horario.Delete.ExpressionAttributeValues[":id"], "r1");
+  assert.equal(reserva.Update.ExpressionAttributeValues[":c"], "CANCELADA");
+  assert.equal(schedMock.commandCalls(DeleteScheduleCommand)[0].args[0].input.Name, "rec-r1");
 });
