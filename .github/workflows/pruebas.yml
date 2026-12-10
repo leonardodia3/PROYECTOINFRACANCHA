@@ -42,3 +42,42 @@ jobs:
         run: |
           npm ci
           npm test
+
+  terraform:
+    name: Validación de Terraform
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TF_IN_AUTOMATION: 'true'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: '1.10.5'
+          terraform_wrapper: false
+
+      - name: Formato de Terraform
+        run: terraform -chdir=infra fmt -check -recursive
+
+      - name: Validar staging
+        working-directory: infra/terraform/environments/staging
+        run: |
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate -no-color
+
+      - name: Validar bootstrap
+        if: ${{ hashFiles('infra/bootstrap/main.tf') != '' }}
+        working-directory: infra/bootstrap
+        run: |
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate -no-color
+
+      - name: Validar aplicación AWS
+        if: ${{ hashFiles('infra/versiones.tf') != '' }}
+        working-directory: infra
+        run: |
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate -no-color
