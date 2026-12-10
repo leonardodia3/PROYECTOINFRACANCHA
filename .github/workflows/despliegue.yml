@@ -1,0 +1,96 @@
+# CI/CD de Cancha Go
+# - En cada pull request: pruebas del backend + terraform fmt, validate y plan.
+# - Al unir a main: terraform apply, subida del frontend a S3 y limpieza de caché de CloudFront.
+# GitHub Actions entra a AWS con un rol IAM vía OIDC (secreto AWS_ROLE_ARN): no hay claves guardadas.
+name: Despliegue
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: despliegue-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  TF_IN_AUTOMATION: "true"
+  TF_VAR_email_alertas: ${{ vars.EMAIL_ALERTAS }}
+  TF_VAR_admin_email: ${{ vars.ADMIN_EMAIL }}
+  TF_VAR_ses_remitente: ${{ vars.SES_REMITENTE }}
+  TF_VAR_dominio: ${{ vars.DOMINIO }}
+  TF_VAR_github_repo: ${{ github.repository }}
+  TF_VAR_firebase_web: ${{ secrets.FIREBASE_WEB_JSON }}
+  TF_VAR_fcm_service_account_json: ${{ secrets.FCM_SERVICE_ACCOUNT_JSON }}
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Pruebas del backend
+        working-directory: backend
+        run: |
+          npm ci
+          npm test
+
+  infraestructura:
+    needs: pruebas
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Dependencias de producción de las Lambdas
+        working-directory: backend
+        run: npm ci --omit=dev
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: terraform init
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: terraform fmt
+        run: terraform fmt -check -recursive
+
+      - name: terraform validate
+        run: terraform validate
+
+      - name: terraform plan
+        run: terraform plan -input=false -out=plan.tfplan
+
+      - name: terraform apply
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: terraform apply -input=false plan.tfplan
+
+      - name: Subir frontend y limpiar caché
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          BUCKET=$(terraform output -raw bucket_web)
+          DIST=$(terraform output -raw distribucion_id)
+          aws s3 sync ../frontend "s3://$BUCKET" --delete --exclude "config.js" --exclude "config.ejemplo.js"
+          aws cloudfront create-invalidation --distribution-id "$DIST" --paths "/*"
+          echo "Publicado en $(terraform output -raw url_app)"

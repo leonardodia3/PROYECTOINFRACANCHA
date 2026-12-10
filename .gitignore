@@ -34,3 +34,8 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+
+# Entorno local de Cancha Go
+infra/.build/
+frontend/config.js
+.cancha-go/

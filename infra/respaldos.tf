@@ -1,0 +1,85 @@
+# AWS Backup: copia diaria 03:00 hora Perú (08:00 UTC) con retención de 35 días,
+# copia mensual el día 1 (12 meses) y copia diaria de cada respaldo a la bóveda de us-east-2.
+# Además, las tablas tienen PITR (restauración a cualquier segundo de los últimos 35 días).
+
+# La copia de DynamoDB entre regiones requiere las funciones avanzadas de AWS Backup para DynamoDB
+resource "aws_backup_region_settings" "produccion" {
+  resource_type_opt_in_preference = {
+    "DynamoDB" = true
+  }
+  resource_type_management_preference = {
+    "DynamoDB" = true
+  }
+}
+
+resource "aws_backup_vault" "produccion" {
+  name = "${var.proyecto}-boveda"
+}
+
+resource "aws_backup_vault" "recuperacion" {
+  provider = aws.recuperacion
+  name     = "${var.proyecto}-boveda-copia"
+}
+
+resource "aws_backup_plan" "tablas" {
+  name = "${var.proyecto}-respaldos"
+
+  rule {
+    rule_name         = "diario-0300-lima"
+    target_vault_name = aws_backup_vault.produccion.name
+    schedule          = "cron(0 8 * * ? *)" # 03:00 en Perú (UTC-5, sin horario de verano)
+    start_window      = 60
+    completion_window = 180
+    lifecycle {
+      delete_after = 35
+    }
+    copy_action {
+      destination_vault_arn = aws_backup_vault.recuperacion.arn
+      lifecycle {
+        delete_after = 35
+      }
+    }
+  }
+
+  rule {
+    rule_name         = "mensual-dia-1"
+    target_vault_name = aws_backup_vault.produccion.name
+    schedule          = "cron(0 9 1 * ? *)" # día 1 de cada mes, 04:00 en Perú
+    start_window      = 60
+    completion_window = 180
+    lifecycle {
+      delete_after = 365
+    }
+  }
+}
+
+data "aws_iam_policy_document" "confianza_backup" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["backup.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "backup" {
+  name               = "${var.proyecto}-backup"
+  assume_role_policy = data.aws_iam_policy_document.confianza_backup.json
+}
+
+resource "aws_iam_role_policy_attachment" "backup" {
+  for_each = toset([
+    "arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup",
+    "arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores",
+  ])
+  role       = aws_iam_role.backup.name
+  policy_arn = each.value
+}
+
+resource "aws_backup_selection" "tablas" {
+  name         = "tablas-dynamodb"
+  plan_id      = aws_backup_plan.tablas.id
+  iam_role_arn = aws_iam_role.backup.arn
+  resources    = [aws_dynamodb_table.catalogo.arn, aws_dynamodb_table.reservas.arn]
+}

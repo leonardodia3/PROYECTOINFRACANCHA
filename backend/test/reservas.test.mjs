@@ -1,0 +1,76 @@
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { mockClient } from "aws-sdk-client-mock";
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { SchedulerClient, CreateScheduleCommand } from "@aws-sdk/client-scheduler";
+
+Object.assign(process.env, {
+  TABLA_CATALOGO: "catalogo", TABLA_RESERVAS: "reservas", ORIGIN_SECRET: "s",
+  GRUPO_RECORDATORIOS: "rec", COLA_AVISOS_ARN: "arn:sqs", ROL_SCHEDULER_ARN: "arn:rol",
+});
+
+const ddbMock = mockClient(DynamoDBDocumentClient);
+const schedMock = mockClient(SchedulerClient);
+const { handler } = await import("../reservas.mjs");
+const { calcularDisponibilidad } = await import("../disponibilidad.mjs");
+
+const cancha = { pk: "COMPLEJO#c1", sk: "CANCHA#k1", complejoId: "c1", canchaId: "k1", nombre: "Cancha 1", complejoNombre: "La Bombonera", ciudad: "Trujillo", deporte: "futbol-7", precio: 80, horaApertura: 8, horaCierre: 23, aprobada: true, activa: true };
+const manana = new Date(Date.now() + 86400000 - 5 * 3600000).toISOString().slice(0, 10);
+
+const evento = (routeKey, body, pathParameters) => ({
+  routeKey, headers: { "x-origin-verify": "s" }, body: body ? JSON.stringify(body) : undefined, pathParameters,
+  requestContext: { authorizer: { jwt: { claims: { sub: "u1", username: "u1", "cognito:groups": "[cliente]" } } } },
+});
+
+beforeEach(() => { ddbMock.reset(); schedMock.reset(); });
+
+test("reservar usa una transacción que falla si el slot ya existe y crea el recordatorio", async () => {
+  ddbMock.on(GetCommand, { TableName: "reservas" }).resolves({ Item: { nombre: "Ana" } });
+  ddbMock.on(GetCommand, { TableName: "catalogo" }).resolves({ Item: cancha });
+  ddbMock.on(TransactWriteCommand).resolves({});
+  schedMock.on(CreateScheduleCommand).resolves({});
+
+  const r = await handler(evento("POST /api/reservas", { complejoId: "c1", canchaId: "k1", fecha: manana, hora: 20 }));
+  assert.equal(r.statusCode, 200, r.body);
+  const tx = ddbMock.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems;
+  assert.equal(tx[0].Put.ConditionExpression, "attribute_not_exists(pk)");
+  assert.equal(tx[0].Put.Item.pk, `SLOT#k1#${manana}`);
+  assert.equal(tx[1].Put.Item.estado, "CONFIRMADA");
+  const sch = schedMock.commandCalls(CreateScheduleCommand)[0].args[0].input;
+  assert.equal(sch.ScheduleExpression, `at(${manana}T18:00:00)`, "2 horas antes, en hora de Lima");
+  assert.equal(sch.ScheduleExpressionTimezone, "America/Lima");
+});
+
+test("si otro cliente tomó el horario, responde 409", async () => {
+  ddbMock.on(GetCommand, { TableName: "reservas" }).resolves({ Item: {} });
+  ddbMock.on(GetCommand, { TableName: "catalogo" }).resolves({ Item: cancha });
+  const err = new Error("cancelada"); err.name = "TransactionCanceledException";
+  ddbMock.on(TransactWriteCommand).rejects(err);
+  const r = await handler(evento("POST /api/reservas", { complejoId: "c1", canchaId: "k1", fecha: manana, hora: 20 }));
+  assert.equal(r.statusCode, 409);
+});
+
+test("un cliente bloqueado por inasistencias no puede reservar", async () => {
+  ddbMock.on(GetCommand, { TableName: "reservas" }).resolves({ Item: { bloqueadoHasta: new Date(Date.now() + 86400000).toISOString() } });
+  const r = await handler(evento("POST /api/reservas", { complejoId: "c1", canchaId: "k1", fecha: manana, hora: 20 }));
+  assert.equal(r.statusCode, 403);
+});
+
+test("no se puede cancelar a menos de 2 horas", async () => {
+  const hoy = new Date(Date.now() - 5 * 3600000);
+  const fecha = hoy.toISOString().slice(0, 10);
+  const hora = hoy.getUTCHours() + 1;
+  if (hora > 23) return; // cerca de medianoche no aplica
+  ddbMock.on(GetCommand).resolves({ Item: { id: "r1", clienteId: "u1", estado: "CONFIRMADA", fecha, hora, canchaId: "k1" } });
+  const r = await handler(evento("DELETE /api/reservas/{id}", null, { id: "r1" }));
+  assert.equal(r.statusCode, 400);
+});
+
+test("disponibilidad marca reservadas y cerradas", async () => {
+  ddbMock.on(QueryCommand).resolves({ Items: [{ sk: "HORA#20", origen: "WEB" }, { sk: "HORA#21", origen: "CIERRE" }] });
+  const horas = await calcularDisponibilidad(cancha, manana);
+  assert.equal(horas.length, 15);
+  assert.equal(horas.find((h) => h.hora === 20).motivo, "reservada");
+  assert.equal(horas.find((h) => h.hora === 21).motivo, "cerrada");
+  assert.equal(horas.find((h) => h.hora === 19).libre, true);
+});
