@@ -60,10 +60,9 @@ jobs:
       - name: Formato
         run: terraform -chdir=infra fmt -check -recursive
       - name: Inicializar sin backend y validar
-        working-directory: ${{ matrix.carpeta }}
         run: |
-          terraform init -backend=false -input=false -lockfile=readonly -no-color
-          terraform validate -no-color
+          python scripts/inicializar-terraform.py "${{ matrix.carpeta }}"
+          python scripts/inicializar-terraform.py "${{ matrix.carpeta }}" validate
   seguridad:
     runs-on: ubuntu-latest
     timeout-minutes: 20

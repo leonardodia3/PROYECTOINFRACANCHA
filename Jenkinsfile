@@ -48,7 +48,7 @@ pipeline {
     }
     stage('Terraform fmt') { steps { sh 'terraform -chdir=infra fmt -check -recursive' } }
     stage('Terraform validate') {
-      steps { sh 'for folder in infra infra/bootstrap infra/terraform/environments/staging; do terraform -chdir="$folder" validate -no-color || exit 1; done' }
+      steps { sh 'for folder in infra infra/bootstrap infra/terraform/environments/staging; do python scripts/inicializar-terraform.py "$folder" validate || exit 1; done' }
     }
     stage('Preparar producción') {
       when { expression { params.DESPLEGAR || params.BOOTSTRAP } }
