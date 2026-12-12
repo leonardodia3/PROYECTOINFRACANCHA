@@ -1,158 +1,176 @@
 # Cancha Go
 
-Plataforma web para reservar canchas deportivas en distintas ciudades del Perú, con horarios libres en tiempo real y notificaciones push. Arquitectura serverless en AWS, definida completa en Terraform.
+Cancha Go permite buscar canchas deportivas, consultar horarios y gestionar reservas en Perú. El pago se realiza en el complejo. El proyecto del curso de Infraestructura como Código de UPAO usa HTML, CSS y JavaScript, Lambdas de Node.js 22 y Terraform.
 
-![Arquitectura](docs/arquitectura.png)
+La reserva por llamadas o mensajes exige coordinar disponibilidad y favorece cruces de horario. Aquí cada horario se ocupa mediante una transacción: una segunda reserva del mismo slot obtiene 409. Esta es la problemática que aborda el software; no se atribuyen entrevistas ni cifras de uso que no se hayan obtenido.
 
-Vistas de detalle: [general](docs/vista1_general.png) · [reservas y datos](docs/vista2_reservas_datos.png) · [notificaciones](docs/vista3_notificaciones.png) · [regiones y operación](docs/vista4_regiones_operacion.png)
+**Estado verificable:** revisa [el informe de auditoría](docs/informe-auditoria.md). Un plan exitoso, una captura local o un análisis estático no acreditan por sí solos un despliegue de AWS. Los resultados de CI están en [GitHub Actions](https://github.com/leonardodia3/PROYECTOINFRACANCHA/actions).
 
-## Tecnologías
+![Arquitectura definida en Terraform](docs/arquitectura-actual.svg)
 
-| Parte | Tecnología |
+## Arquitectura y herramientas
+
+| Componente | Implementación |
 |---|---|
-| Frontend | HTML, CSS y JavaScript puro (sin frameworks). Firebase SDK solo para el push |
-| Backend | AWS Lambda con Node.js 22 y AWS SDK v3 |
-| Infraestructura | Terraform (>= 1.10), estado remoto en S3 con bloqueo |
-| CI/CD | GitHub Actions con rol IAM vía OIDC |
-| Pruebas | `node:test` (backend) y k6 (carga) |
+| Web sin framework | `frontend/`, S3 privado y CloudFront con OAC |
+| Autenticación | Cognito, autorización con código y PKCE, grupos `cliente`, `dueno`, `admin` |
+| API | HTTP API Gateway, JWT en rutas privadas y verificación de origen en Lambda |
+| Negocio | 6 Lambdas de API, Node.js 22 y AWS SDK v3 |
+| Datos | 2 tablas DynamoDB de producción; transacciones, PITR y claves KMS |
+| Avisos | DynamoDB Streams → Lambda → SQS → Lambda → SES o SNS/FCM |
+| Recordatorios | Streams crea horarios idempotentes en EventBridge Scheduler; 2 horas antes |
+| Recuperación | AWS Backup y S3 en `us-east-2`; no es una segunda aplicación activa |
+| Seguridad | WAF asociado a CloudFront, IAM por función, buckets privados, cifrado y logs |
+| CI | GitHub Actions: pruebas, frontend, Checkov, fmt y validate; sin credenciales AWS |
+| CD | Jenkins local en Docker: plan, aprobación de bootstrap, aprobación de producción y humo |
+| Observabilidad | CloudWatch, X-Ray y Grafana local con rol STS de solo lectura |
 
-## Estructura
+[Correspondencia entre arquitectura y código](docs/arquitectura.md) · [Flujos detallados](docs/flujos.md) · [Excepciones de Checkov](docs/checkov.md)
 
+## Objetivos y alcance
+
+Automatizar la infraestructura, conservar el historial de cambios, impedir reservas incompatibles y comprobar autenticación, permisos y avisos con pruebas reproducibles. Las cifras de 5.000 registrados, 2.000 activos, 300 simultáneos y margen de diseño de 500 son **supuestos de diseño**. No representan capacidad medida, disponibilidad demostrada ni usuarios reales. La cuenta auditada permite 10 Lambdas simultáneas por región: la demostración usa concurrencia compartida (`reservar_concurrencia = false`). Antes de autorizar una carga grande se debe revisar esta cuota y determinar si necesita ampliarse según el resultado medido.
+
+El dominio propio, ACM, Route 53, DNSSEC y Firebase son opcionales. Con `dominio = ""` se usa la URL de CloudFront. Sin Firebase se conserva SES como canal de correo, sujeto a verificación y a las restricciones de su sandbox.
+
+## Estructura y raíz correcta
+
+Ejecuta los comandos desde la carpeta que contiene este README, `backend/`, `infra/` y `.git/`. En el entorno auditado esa carpeta es `cancha-go-github`, dentro de la carpeta de trabajo que agrupa otras copias. Las otras copias se conservaron.
+
+```text
+backend/                 Lambdas Node.js y pruebas node:test
+frontend/                Web HTML/CSS/JS y autenticación PKCE
+infra/                   Única raíz Terraform para la aplicación completa
+  bootstrap/             Estado remoto y su bucket de logs; aprobación independiente
+  modulos/logs-s3/        Destinos privados de logs de S3
+  terraform/             Prototipo histórico de staging; no desplegar junto con producción
+Jenkinsfile              Pipeline de CD y validación
+jenkins/                 Imagen, Compose e inicialización segura de Jenkins
+monitoreo/               Grafana, datasource y dashboard de CloudWatch
+pruebas/                 Emulador local SQLite, pruebas HTTP y escenario k6
+scripts/                 Validadores, evidencias y preparación local
+.github/workflows/       CI en push, PR y ejecución manual
+reports/                 Resultados privados, ignorados por Git
+evidencias/              Capturas privadas organizadas por el PDF, ignoradas por Git
+referencias/             Material de consulta privado, ignorado por Git
 ```
-backend/            Lambdas (un solo paquete, un handler por función) y pruebas
-  lib/              código compartido: respuestas, grupos, horas de Perú, claves de DynamoDB
-frontend/           páginas HTML, css/ y js/ (un archivo por página)
-infra/              Terraform de todo el diagrama
-  bootstrap/        bucket del estado de Terraform (us-east-2), se crea una sola vez
-pruebas/carga.js    prueba de carga k6 (300 y 500 usuarios simultáneos)
-.github/workflows/  despliegue.yml
-docs/               diagramas
-```
 
-## Dónde está cada elemento del diagrama
+El backend Python de `backend/functions/` y las cuatro tablas del módulo histórico pertenecen al prototipo anterior. Sus pruebas se conservan. No son las funciones ni el esquema de datos que utiliza la aplicación serverless actual.
 
-| Elemento del diagrama | Implementación |
-|---|---|
-| App web HTML, CSS y JS (pantallas según grupo) | `frontend/*.html`, `frontend/js/ui.js` (menú por grupo) |
-| Route 53 `cancha-go.pe` + ACM | `infra/waf_dominio.tf` (se activa con `dominio`) |
-| AWS WAF asociado a CloudFront | `infra/waf_dominio.tf` (`aws_wafv2_web_acl`, `web_acl_id` en CloudFront) |
-| CloudFront (web, `/fotos/*`, `/api/*` + cabecera secreta) | `infra/frontend.tf` |
-| S3 privado frontend y S3 privado fotos (versionado, OAC) | `infra/frontend.tf` |
-| Cognito con grupos cliente, dueno, admin | `infra/cognito.tf`, login PKCE en `frontend/js/auth.js` |
-| Lambda post-registro (grupo cliente + perfil) | `backend/post-registro.mjs` |
-| API Gateway HTTP, autorizador JWT, 100 req/s, `/health` sin JWT | `infra/api.tf`, rutas en `infra/locals.tf` |
-| IAM: un rol por Lambda | `infra/lambdas.tf` (`local.politicas`) |
-| Lambda Reservar / reprogramar / cancelar [cliente] | `backend/reservas.mjs` (transacción que falla si el slot existe) |
-| Lambda Disponibilidad [todos] | `backend/disponibilidad.mjs` |
-| Lambda Buscar canchas [todos] | `backend/buscar.mjs` |
-| Lambda Perfil y favoritos [el propio] | `backend/perfil.mjs` |
-| Lambda Panel del dueño [sus complejos] + URL prefirmada | `backend/dueno.mjs` |
-| Lambda Administración [solo admin] | `backend/admin.mjs` |
-| Verificación de grupo (403) | `backend/lib/comun.mjs` (`crearHandler`) |
-| DynamoDB catálogo y reservas (PITR) | `infra/dynamodb.tf` |
-| DynamoDB Streams → Lambda evento → aviso | `infra/avisos.tf`, `backend/evento-aviso.mjs` |
-| EventBridge Scheduler (recordatorio 2 h antes) | `infra/avisos.tf`, creado por `backend/reservas.mjs` |
-| SQS cola de avisos + DLQ (3 intentos) | `infra/avisos.tf` |
-| Lambda envío de avisos → SNS push / SES | `backend/envio-avisos.mjs` |
-| SNS push con Firebase Cloud Messaging | `infra/avisos.tf`, `frontend/js/push.js`, `frontend/firebase-messaging-sw.js` |
-| AWS Backup diario 03:00, mensual, copia a us-east-2 | `infra/respaldos.tf` |
-| Lambda exporta usuarios 03:30 | `backend/exporta-usuarios.mjs`, `infra/recuperacion.tf` |
-| CloudWatch (5xx, 429, p95, errores, DLQ) | `infra/monitoreo.tf` |
-| AWS Budgets 32 / 40 USD + SNS alertas | `infra/monitoreo.tf` |
-| us-east-2: réplica de fotos, copia de usuarios | `infra/recuperacion.tf` |
-| us-east-2: estado de Terraform + bloqueo | `infra/bootstrap/main.tf`, `infra/versiones.tf` |
-| us-east-2: sonda `/api/health` cada minuto, alarma, SNS | `backend/sonda.mjs`, `infra/recuperacion.tf` |
-| GitHub → GitHub Actions (OIDC) → Terraform | `.github/workflows/despliegue.yml`, `infra/github_oidc.tf` |
+## Requisitos e instalación
 
-## Entorno local persistente
-
-Con Python 3.10 o superior, ejecuta desde la raíz del proyecto:
+Windows con PowerShell, Git, Node.js **22**, npm, Python 3.12/3.13, AWS CLI v2 con `aws login`, Terraform >= 1.10 y Docker Desktop con motor Linux funcional. k6 y Playwright se usan para las verificaciones complementarias.
 
 ```powershell
-py -3 pruebas/local.py
+node --version
+terraform version
+docker info
+aws login --profile cancha-go
+aws sts get-caller-identity --profile cancha-go
+npm.cmd ci --prefix backend
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements-security.txt
+.venv\Scripts\python.exe scripts/validar-local.py
 ```
 
-Abre http://127.0.0.1:8001/ y elige **Crear cuenta**. El registro exige nombre, correo, contraseña y confirmación. La contraseña requiere al menos 8 caracteres, una minúscula y un número, como en la política de Cognito del repositorio. Para ver el código de correo, abre otra terminal en la raíz y ejecuta:
+`validar-local.py` necesita que las tres raíces Terraform estén inicializadas. Inicializarlas con `terraform -chdir=RUTA init -backend=false -input=false -lockfile=readonly` no crea recursos AWS. Las raíces son `infra`, `infra/bootstrap` e `infra/terraform/environments/staging`.
+
+La sesión usa exclusivamente el perfil `cancha-go`. El `default` no se utiliza. Jenkins dispone de un perfil privado que delega la renovación a AWS CLI con `credential_process`; la sesión completa de login tiene una duración limitada y debe renovarse con `aws login` cuando termine.
+
+## Ejecutar el entorno local
 
 ```powershell
-py -3 pruebas/local.py --ver-correos usuario@ejemplo.com
+python pruebas/local.py
 ```
 
-Usa el correo con el que te registraste. Tras verificar el código podrás entrar con tu contraseña. El canal de correo local captura los mensajes en SQLite.
+Abre http://127.0.0.1:8001/. Crea una cuenta, consulta su código local con `python pruebas/local.py --ver-correos CORREO` y confirma el correo. Para crear el administrador local, usa `python pruebas/local.py --crear-admin CORREO`; solicita la contraseña en la terminal.
 
-Para habilitar la administración, crea una cuenta administrativa local desde PowerShell. El comando pide la contraseña de forma interactiva:
+La base `.cancha-go/estado.sqlite3` es persistente y privada. El emulador usa SQLite y correo capturado localmente; no sustituye la prueba de Cognito, DynamoDB, SNS ni SES.
+
+Para capturas reproducibles del frontend con una base temporal:
 
 ```powershell
-py -3 pruebas/local.py --crear-admin admin@ejemplo.com
+.venv\Scripts\python.exe -m pip install -r requirements-evidencias.txt
+.venv\Scripts\python.exe scripts/capturar-evidencias-locales.py
 ```
 
-El catálogo empieza vacío. Registra un complejo con una cuenta de cliente, aprueba la solicitud con el administrador y agrega canchas desde el panel del dueño. A partir de ahí puedes probar reservas, cambios, cierres, fotos, favoritos, reportes y auditoría. **Mi perfil** muestra los avisos locales que habría generado una reserva.
+Requiere Microsoft Edge instalado. Las cuentas son de prueba, la contraseña es aleatoria y la base temporal se elimina al terminar. [Índice y límites de las evidencias](docs/evidencias.md).
 
-La base `.cancha-go/estado.sqlite3` conserva cuentas, fotos y reservas entre reinicios. Al reiniciar tendrás que iniciar sesión de nuevo. Puedes usar `--db ruta.sqlite3` para trabajar con una base separada. Las contraseñas se almacenan como hashes y la base local está excluida de Git.
+## Configuración privada
 
-El frontend activa la autenticación local solo con el `config.js` que genera el servidor de localhost. En AWS, Terraform genera su propia configuración y Cognito gestiona el inicio de sesión y el correo de verificación. La base local no forma parte del despliegue. Para comprobar el backend de AWS con los mocks del repositorio, ejecuta `npm.cmd test` dentro de `backend`.
+Copia `infra/terraform.tfvars.example` a `infra/terraform.tfvars` y completa los correos. No lo añadas a Git. Para esta demostración se usa CloudFront sin dominio y Firebase desactivado:
 
-## Despliegue
-
-### 1. Requisitos
-- Cuenta de AWS, AWS CLI configurada, Terraform 1.10 o superior, Node.js 22.
-- Un proyecto de Firebase (gratuito) con una app web:
-  - **Configuración web** (apiKey, authDomain, projectId, messagingSenderId, appId).
-  - **Cloud Messaging → Certificados push web**: generar el par de claves y copiar la clave pública (vapidKey).
-  - **Cuentas de servicio → Generar nueva clave privada**: el JSON es la credencial de SNS para FCM.
-
-### 2. Bucket del estado (una sola vez)
-```bash
-cd infra/bootstrap
-terraform init && terraform apply
-# anotar la salida bucket_estado
+```hcl
+dominio                  = ""
+firebase_web             = null
+fcm_service_account_json = ""
 ```
 
-### 3. Primer despliegue desde tu computadora
-El rol de GitHub Actions se crea en este paso, por eso el primero es local.
-```bash
-cd backend && npm ci --omit=dev && cd ..
-cd infra
-cp terraform.tfvars.example terraform.tfvars   # completar los valores
-terraform init -backend-config="bucket=<bucket_estado>"
-terraform apply
-aws s3 sync ../frontend "s3://$(terraform output -raw bucket_web)" --exclude "config.js" --exclude "config.ejemplo.js"
-```
-Después:
-- Confirmar las suscripciones de SNS que llegan al `email_alertas` (us-east-1 y us-east-2).
-- Verificar el correo de `ses_remitente` y pedir a AWS salir del modo sandbox de SES.
-- El administrador recibe una contraseña temporal en `admin_email`.
-- Con dominio propio: registrar en NIC.pe los servidores DNS de la salida `nameservers_route53`.
+Si se activa Firebase, hay que configurar **ambas** variables. `firebase_web` contiene la configuración pública web y la clave VAPID; `fcm_service_account_json` contiene una cuenta de servicio privada. Nunca guardes esta última en el frontend, Git o capturas.
 
-### 4. GitHub Actions
-En el repositorio, **Settings → Secrets and variables → Actions**:
+## Jenkins y despliegue
 
-| Tipo | Nombre | Valor |
-|---|---|---|
-| Secret | `AWS_ROLE_ARN` | salida `rol_github_actions_arn` |
-| Secret | `FIREBASE_WEB_JSON` | `{"apiKey":"…","authDomain":"…","projectId":"…","messagingSenderId":"…","appId":"…","vapidKey":"…"}` |
-| Secret | `FCM_SERVICE_ACCOUNT_JSON` | contenido del JSON de la cuenta de servicio |
-| Variable | `TF_STATE_BUCKET` | salida `bucket_estado` del paso 2 |
-| Variable | `EMAIL_ALERTAS`, `ADMIN_EMAIL`, `SES_REMITENTE` | correos |
-| Variable | `DOMINIO` | `cancha-go.pe` o vacío |
-
-Desde ahí, cada pull request ejecuta pruebas y `terraform plan`, y cada push a `main` aplica los cambios y publica el frontend.
-
-## Pruebas
-```bash
-cd backend && npm ci && npm test                         # pruebas unitarias
-k6 run -e URL=https://<url_app> -e CIUDAD=trujillo pruebas/carga.js   # carga: 300 y 500 usuarios
+```powershell
+python scripts/preparar-servicios-locales.py
+docker compose -f jenkins/compose.yml up -d --build
 ```
 
-## Reglas de negocio implementadas
-- Un horario no se puede reservar dos veces: la transacción de DynamoDB falla si el slot ya existe (respuesta 409).
-- Cancelar o reprogramar sin penalidad hasta 2 horas antes; el recordatorio llega 2 horas antes.
-- Con 2 inasistencias en 30 días, el cliente no puede reservar durante 15 días.
-- Las reservas presenciales del dueño bloquean el horario igual que las web.
-- El pago se hace en el complejo; la plataforma no cobra.
+Jenkins escucha solo en http://127.0.0.1:8080/. El usuario inicial es `admin`; su contraseña aleatoria está en el archivo privado `jenkins/secrets/admin_password`. La inicialización configura seguridad, credenciales de archivo y un proyecto multibranch que lee el repositorio oficial. No monta el socket de Docker ni habilita registro de usuarios.
 
-## Costo estimado
-Unos 30 USD al mes con la carga declarada (5,000 registrados, 2,000 activos, pico de 300 simultáneos). AWS Budgets avisa a los 32 y 40 USD. Detalle en el informe del proyecto.
+Los parámetros `DESPLEGAR` y `BOOTSTRAP` valen `false` por defecto. El CD solo puede ejecutarse en `main`, sobre el mismo SHA cuyo CI haya aprobado y siempre que main no haya avanzado. El pipeline se detiene cuando fallan pruebas, Checkov, fmt, validate o la comprobación de CI.
 
-## Eliminar todo
-Las tablas, el User Pool y el bucket del estado tienen protección contra borrado. Para destruir: desactivar `deletion_protection_enabled` y `deletion_protection`, aplicar, y luego `terraform destroy`.
+1. Revisar inventario, costos y plan de bootstrap. Su aprobación es independiente de la aplicación.
+2. Crear el backend remoto **solo después de autorizarlo** y conservar el nombre del bucket.
+3. Jenkins inicializa el backend remoto con bloqueo S3, genera un nuevo plan y solicita la aprobación de producción.
+4. Aplica exactamente ese plan, publica el frontend, espera la invalidación de CloudFront y comprueba `/api/health`.
+
+Las credenciales y los planes no se publican como artefactos. Jenkins conserva los reportes JUnit y la respuesta de salud. El bloqueo remoto y `disableConcurrentBuilds()` impiden escrituras simultáneas desde el trabajo de producción. GitHub Actions no tiene un workflow que haga apply.
+
+`scripts/preparar-plan-local.py` permite revisar el primer aprovisionamiento con estado vacío sin crear el bucket de estado. Guarda los planes en `reports/plan-aws/`. **Esos planes son de revisión y no se aplican:** Jenkins debe generar otros usando el backend remoto aprobado.
+
+## Reglas de negocio y pruebas
+
+Cliente: registro y sesión, catálogo, disponibilidad, reservas propias, cambios, cancelaciones, historial, favoritos y perfil. Dueño: sus complejos, canchas, fotos, horarios, reservas presenciales, inasistencias y reportes. Administrador: solicitudes, usuarios, bloqueos, reportes y auditoría. Un administrador necesita también el grupo `dueno` para actuar como dueño; el backend no le concede ese rol automáticamente.
+
+- El slot se ocupa con condición y transacción de DynamoDB; un conflicto responde 409.
+- Cancelar o reprogramar requiere que falten **más de 2 horas** para el inicio.
+- Dos inasistencias en 30 días producen un bloqueo de reservas de 15 días. Registro, penalización y auditoría se actualizan atómicamente.
+- La transacción de reserva comprueba también que no se haya aplicado un bloqueo concurrente.
+- Streams programa recordatorios después del commit. Un fallo de Scheduler no convierte una reserva confirmada en un falso error de la API.
+- Un recordatorio de una fecha/hora antigua no envía avisos después de una reprogramación.
+
+```powershell
+npm.cmd test --prefix backend
+python -m unittest discover -s tests -v
+python -m unittest discover -s pruebas -v
+.venv\Scripts\python.exe scripts/verificar-checkov.py
+terraform -chdir=infra fmt -check -recursive
+```
+
+Checkov analiza una copia de todos los archivos de Git y los nuevos no ignorados. Se excluyen únicamente los artefactos y secretos privados mediante `.gitignore`; no se omiten familias de controles. Sus hashes y los resultados quedan en `reports/checkov-resumen.json`. El wrapper devuelve error ante fallos de controles, errores de parseo o errores internos del analizador.
+
+k6 conserva las etapas de 300 y 500 usuarios. Solo se ejecuta después de revisar el costo y autorizar la carga; requiere `CARGA_AUTORIZADA=SI`. El ritmo de diseño es una petición cada 6 segundos por usuario. Los umbrales del script son objetivos y solo se presentan como resultados cuando se haya ejecutado la prueba.
+
+## Observabilidad y recuperación
+
+```powershell
+docker compose -f monitoreo/compose.yml up -d
+```
+
+Grafana escucha en http://127.0.0.1:3000/. Su contraseña está en `monitoreo/secrets/admin_password`. El dashboard usa métricas AWS y EMF de operaciones reales, sin series fabricadas. La credencial es una sesión STS del rol de consulta, no la sesión administrativa de Jenkins. [Configuración y verificación](docs/operacion.md).
+
+Las métricas de negocio son eventos procesados al menos una vez; un reintento de Streams puede repetir un conteo. No reemplazan la conciliación de reservas de DynamoDB. Un panel vacío no significa disponibilidad del 100 % ni ausencia de errores.
+
+PITR está activo en las tablas. AWS Backup programa copias diarias a las 03:00 de Lima, retención de 35 días y copia a `us-east-2`; la mensual del día 1 se programa a las 04:00, con retención de 365 días. El export de usuarios se ejecuta a las 03:30. La restauración es una prueba separada: configurar respaldos no demuestra que una restauración haya sido exitosa. El export de Cognito no contiene contraseñas y no restituye los mismos identificadores de usuario de manera automática.
+
+## Costos, seguridad y límites
+
+[Estimación reproducible y supuestos](docs/costos.md). CloudFront y WAF usan pago por uso; Terraform no contrata un plan fijo Pro. Budgets avisa al 80 % y 100 % del presupuesto configurado, pero **no corta el gasto**. Jenkins y Grafana se ejecutan en el equipo local.
+
+Se aplican cifrado regional, mínimo privilegio por función, cuentas de servicio privadas, logs de acceso y restricciones por propietario. Las excepciones de Checkov no equivalen a controles implementados: por ejemplo, este proyecto no firma ZIP con AWS Signer y no sitúa las funciones en una VPC. Esos riesgos y motivos están documentados.
+
+Sin dominio propio se utiliza la política de TLS del certificado predeterminado de CloudFront; con un dominio se configura `TLSv1.2_2021`. No se afirma que la modalidad de demostración imponga un mínimo personalizado de TLS.
+
+No hay restauración regional automática de toda la aplicación, pago en línea ni evidencia de 500 usuarios concurrentes hasta ejecutar la prueba autorizada. SES requiere verificar el remitente y, en sandbox, también el destinatario. Firebase necesita una configuración externa válida para probar push real.
+
+No ejecutes `terraform destroy`, quites protecciones contra borrado ni borres volúmenes de Docker sin revisar qué contienen y obtener autorización. El historial remoto se conserva y los nuevos cambios usan Conventional Commits con descripción en español.
