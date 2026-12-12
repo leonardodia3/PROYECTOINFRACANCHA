@@ -3,13 +3,13 @@ import { GetCommand } from "@aws-sdk/lib-dynamodb";
 import { ddb, TABLA_CATALOGO, claves, ErrorHttp } from "./comun.mjs";
 
 export async function obtenerComplejo(complejoId) {
-  const r = await ddb.send(new GetCommand({ TableName: TABLA_CATALOGO, Key: claves.complejo(complejoId) }));
+  const r = await ddb.send(new GetCommand({ TableName: TABLA_CATALOGO, Key: claves.complejo(complejoId), ConsistentRead: true }));
   if (!r.Item) throw new ErrorHttp(404, "Complejo no encontrado");
   return r.Item;
 }
 
 export async function obtenerCancha(complejoId, canchaId) {
-  const r = await ddb.send(new GetCommand({ TableName: TABLA_CATALOGO, Key: claves.cancha(complejoId, canchaId) }));
+  const r = await ddb.send(new GetCommand({ TableName: TABLA_CATALOGO, Key: claves.cancha(complejoId, canchaId), ConsistentRead: true }));
   if (!r.Item) throw new ErrorHttp(404, "Cancha no encontrada");
   return r.Item;
 }

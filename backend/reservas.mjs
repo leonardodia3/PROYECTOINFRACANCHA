@@ -90,6 +90,11 @@ export const handler = crearHandler({
             ConditionExpression: "attribute_not_exists(bloqueadoHasta) OR bloqueadoHasta <= :ahora",
             ExpressionAttributeValues: { ":ahora": new Date().toISOString() },
           } },
+          { ConditionCheck: {
+            TableName: process.env.TABLA_CATALOGO, Key: claves.cancha(cancha.complejoId, cancha.canchaId),
+            ConditionExpression: "aprobada = :si AND (attribute_not_exists(activa) OR activa = :si) AND horaApertura <= :hora AND horaCierre > :hora AND precio = :precio",
+            ExpressionAttributeValues: { ":si": true, ":hora": hora, ":precio": cancha.precio },
+          } },
         ],
       }));
       return { reserva };

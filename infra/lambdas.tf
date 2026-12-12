@@ -59,7 +59,7 @@ locals {
       { Effect = "Allow", Action = ["dynamodb:Query"], Resource = local.tablas_arn.reservas },
     ]
     reservas = [
-      { Effect = "Allow", Action = ["dynamodb:GetItem"], Resource = local.tablas_arn.catalogo },
+      { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:ConditionCheckItem"], Resource = local.tablas_arn.catalogo },
       { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"], Resource = local.tablas_arn.reservas },
     ]
     perfil = concat([

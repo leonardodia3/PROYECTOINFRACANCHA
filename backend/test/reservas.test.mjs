@@ -158,3 +158,17 @@ test("reservar comprueba el bloqueo dentro de la misma transacción", async () =
   assert.match(check.ConditionExpression, /bloqueadoHasta <= :ahora/);
   assert.equal(check.Key.pk, "USER#u1");
 });
+
+test("la transacción impide reservar si la cancha cambia de estado, precio u horario", async () => {
+  ddbMock.on(GetCommand, { TableName: "reservas" }).resolves({ Item: {} });
+  ddbMock.on(GetCommand, { TableName: "catalogo" }).resolves({ Item: cancha });
+  const conflicto = new Error("La cancha cambió"); conflicto.name="TransactionCanceledException";
+  ddbMock.on(TransactWriteCommand).rejects(conflicto);
+  const r=await handler(evento("POST /api/reservas",{complejoId:"c1",canchaId:"k1",fecha:manana,hora:20}));
+  assert.equal(r.statusCode,409);
+  const tx=ddbMock.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems;
+  const check=tx.find((item)=>item.ConditionCheck?.TableName==="catalogo").ConditionCheck;
+  assert.match(check.ConditionExpression,/activa = :si/);
+  assert.match(check.ConditionExpression,/horaCierre > :hora/);
+  assert.equal(check.ExpressionAttributeValues[":precio"],80);
+});
