@@ -34,3 +34,28 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+
+# Entorno local de Cancha Go
+infra/.build/
+frontend/config.js
+.cancha-go/
+
+# Informes locales y credenciales de servicios
+.tools/
+reports/
+evidencias/
+*.plan
+*.tfplan.json
+*service-account*.json
+*firebase-adminsdk*.json
+*.p12
+*.pfx
+jenkins/secrets/
+grafana/secrets/
+
+# Material de consulta privado
+referencias/
+
+monitoreo/secrets/
+
+**/.terraform-cache/

@@ -1,0 +1,5 @@
+**
+!requirements-security.txt
+!jenkins
+!jenkins/Dockerfile
+!jenkins/plugins.txt

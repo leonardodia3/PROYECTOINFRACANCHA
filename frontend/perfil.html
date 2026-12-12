@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mi perfil · Cancha Go</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%E2%9A%BD%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/css/estilos.css">
+  <script src="/config.js"></script>
+  <script type="module" src="/js/perfil.js"></script>
+</head>
+<body>
+  <header id="cabecera" class="cabecera"></header>
+  <main>
+    <h1>Mi perfil</h1>
+    <div id="bloqueo"></div>
+    <section class="tarjeta">
+      <h2>Mis datos</h2>
+      <form id="datos" class="formulario">
+        <label>Nombre <input id="nombre" required maxlength="80"></label>
+        <label>Teléfono <input id="telefono" maxlength="20"></label>
+        <label>Correo <input id="email" disabled></label>
+        <button type="submit">Guardar</button>
+      </form>
+    </section>
+    <section class="tarjeta">
+      <h2>Notificaciones push</h2>
+      <p class="tenue">Te avisamos al confirmar, cambiar o cancelar una reserva y 2 horas antes del partido. Si no las activas, te escribimos por correo.</p>
+      <div id="push"></div>
+    </section>
+    <section class="tarjeta">
+      <h2>Favoritos</h2>
+      <div id="favoritos"></div>
+    </section>
+  </main>
+  <footer class="pie">Cancha Go · El pago se realiza en el complejo</footer>
+</body>
+</html>

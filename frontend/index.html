@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Buscar canchas · Cancha Go</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%E2%9A%BD%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/css/estilos.css">
+  <script src="/config.js"></script>
+  <script type="module" src="/js/inicio.js"></script>
+</head>
+<body>
+  <header id="cabecera" class="cabecera"></header>
+  <main>
+    <section class="portada">
+      <h1>Reserva tu cancha en segundos</h1>
+      <p>Mira los horarios libres en tiempo real y paga en el complejo.</p>
+      <form id="buscador" class="buscador">
+        <label>Ciudad <select id="ciudad" required></select></label>
+        <label>Deporte <select id="deporte"><option value="">Todos</option></select></label>
+        <label>Fecha <input type="date" id="fecha" required></label>
+        <button type="submit">Buscar</button>
+      </form>
+    </section>
+    <section id="resultados" class="rejilla"></section>
+  </main>
+  <footer class="pie">Cancha Go · El pago se realiza en el complejo</footer>
+</body>
+</html>

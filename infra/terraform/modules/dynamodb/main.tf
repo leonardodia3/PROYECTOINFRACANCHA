@@ -1,5 +1,6 @@
 
 resource "aws_dynamodb_table" "reservas" {
+  #checkov:skip=CKV_AWS_119:Prototipo histórico de staging sin datos reales; usa SSE administrado por AWS. Producción usa CMK en infra/dynamodb.tf.
   name         = "${var.project_name}-${var.environment}-reservas"
   billing_mode = "PAY_PER_REQUEST"
 

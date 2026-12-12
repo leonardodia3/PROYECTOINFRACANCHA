@@ -1,0 +1,18 @@
+services:
+  jenkins:
+    build:
+      context: ..
+      dockerfile: jenkins/Dockerfile
+    platform: linux/amd64
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - ./init.groovy.d:/usr/share/jenkins/ref/init.groovy.d:ro
+      - ./secrets:/run/cancha-go-secrets:ro
+      - ./secrets/login-cache:/var/jenkins_home/.aws/login/cache
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  jenkins_home:
