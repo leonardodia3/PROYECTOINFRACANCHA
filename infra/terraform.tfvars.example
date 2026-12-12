@@ -23,3 +23,6 @@ firebase_web = {
 # Firebase > Configuración del proyecto > Cuentas de servicio > Generar nueva clave privada
 # Pegar el contenido del JSON (mejor como secreto TF_VAR_fcm_service_account_json en GitHub)
 fcm_service_account_json = "{ ... }"
+
+# Dejar en false para cuentas con cuota regional Lambda de 10.
+reservar_concurrencia = false

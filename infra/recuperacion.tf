@@ -180,11 +180,12 @@ resource "aws_cloudwatch_log_group" "sonda" {
 }
 
 resource "aws_lambda_function" "sonda" {
+  #checkov:skip=CKV_AWS_115:Cuenta de demostración con cuota regional verificada de 10; se usa concurrencia compartida. reservar_concurrencia solo se activa tras ampliar la cuota y validar el mínimo sin reserva.
   dead_letter_config { target_arn = aws_sqs_queue.scheduler_dlq_recuperacion.arn }
   #checkov:skip=CKV_AWS_117:Solo usa endpoints públicos de AWS con TLS e IAM; no hay recursos privados ni conectividad interna que requiera VPC o NAT.
   #checkov:skip=CKV_AWS_272:ZIP reproducible desde SHA revisado, source_code_hash y CI antes de aprobación manual; AWS Signer queda fuera del alcance académico y se documenta el riesgo de no firmar artefactos.
 
-  reserved_concurrent_executions = 2
+  reserved_concurrent_executions = var.reservar_concurrencia ? 2 : -1
   kms_key_arn                    = aws_kms_key.recuperacion.arn
   tracing_config { mode = "Active" }
   provider         = aws.recuperacion

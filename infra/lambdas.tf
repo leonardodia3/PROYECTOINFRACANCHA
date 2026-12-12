@@ -122,11 +122,12 @@ resource "aws_cloudwatch_log_group" "lambda" {
 
 # ---------------------------------------------------------------- Lambdas de negocio (API)
 resource "aws_lambda_function" "api" {
+  #checkov:skip=CKV_AWS_115:Cuenta de demostración con cuota regional verificada de 10; se usa concurrencia compartida. reservar_concurrencia solo se activa tras ampliar la cuota y validar el mínimo sin reserva.
   #checkov:skip=CKV_AWS_116:Invocaciones síncronas de API/Cognito: los errores se devuelven al llamante; una DLQ de Lambda solo cubre invocación asíncrona.
   #checkov:skip=CKV_AWS_117:Solo usa endpoints públicos de AWS con TLS e IAM; no hay recursos privados ni conectividad interna que requiera VPC o NAT.
   #checkov:skip=CKV_AWS_272:ZIP reproducible desde SHA revisado, source_code_hash y CI antes de aprobación manual; AWS Signer queda fuera del alcance académico y se documenta el riesgo de no firmar artefactos.
 
-  reserved_concurrent_executions = 20
+  reserved_concurrent_executions = var.reservar_concurrencia ? 20 : -1
   tracing_config { mode = "Active" }
   for_each         = local.lambdas_api
   function_name    = "${var.proyecto}-${each.key}"
@@ -149,11 +150,12 @@ resource "aws_lambda_function" "api" {
 
 # ---------------------------------------------------------------- Lambdas internas
 resource "aws_lambda_function" "post_registro" {
+  #checkov:skip=CKV_AWS_115:Cuenta de demostración con cuota regional verificada de 10; se usa concurrencia compartida. reservar_concurrencia solo se activa tras ampliar la cuota y validar el mínimo sin reserva.
   #checkov:skip=CKV_AWS_116:Invocaciones síncronas de API/Cognito: los errores se devuelven al llamante; una DLQ de Lambda solo cubre invocación asíncrona.
   #checkov:skip=CKV_AWS_117:Solo usa endpoints públicos de AWS con TLS e IAM; no hay recursos privados ni conectividad interna que requiera VPC o NAT.
   #checkov:skip=CKV_AWS_272:ZIP reproducible desde SHA revisado, source_code_hash y CI antes de aprobación manual; AWS Signer queda fuera del alcance académico y se documenta el riesgo de no firmar artefactos.
 
-  reserved_concurrent_executions = 5
+  reserved_concurrent_executions = var.reservar_concurrencia ? 5 : -1
   tracing_config { mode = "Active" }
   function_name    = "${var.proyecto}-post-registro"
   role             = aws_iam_role.lambda["post_registro"].arn
@@ -171,11 +173,12 @@ resource "aws_lambda_function" "post_registro" {
 }
 
 resource "aws_lambda_function" "evento_aviso" {
+  #checkov:skip=CKV_AWS_115:Cuenta de demostración con cuota regional verificada de 10; se usa concurrencia compartida. reservar_concurrencia solo se activa tras ampliar la cuota y validar el mínimo sin reserva.
   #checkov:skip=CKV_AWS_116:Streams tiene destination_config.on_failure en aws_sqs_queue.streams_dlq; una DLQ de Lambda no controla este event source mapping.
   #checkov:skip=CKV_AWS_117:Solo usa endpoints públicos de AWS con TLS e IAM; no hay recursos privados ni conectividad interna que requiera VPC o NAT.
   #checkov:skip=CKV_AWS_272:ZIP reproducible desde SHA revisado, source_code_hash y CI antes de aprobación manual; AWS Signer queda fuera del alcance académico y se documenta el riesgo de no firmar artefactos.
 
-  reserved_concurrent_executions = 5
+  reserved_concurrent_executions = var.reservar_concurrencia ? 5 : -1
   tracing_config { mode = "Active" }
   function_name    = "${var.proyecto}-evento-aviso"
   role             = aws_iam_role.lambda["evento_aviso"].arn
@@ -200,11 +203,12 @@ resource "aws_lambda_function" "evento_aviso" {
 }
 
 resource "aws_lambda_function" "envio_avisos" {
+  #checkov:skip=CKV_AWS_115:Cuenta de demostración con cuota regional verificada de 10; se usa concurrencia compartida. reservar_concurrencia solo se activa tras ampliar la cuota y validar el mínimo sin reserva.
   #checkov:skip=CKV_AWS_116:SQS usa redrive_policy a avisos_dlq y ReportBatchItemFailures; no invocación asíncrona de Lambda.
   #checkov:skip=CKV_AWS_117:Solo usa endpoints públicos de AWS con TLS e IAM; no hay recursos privados ni conectividad interna que requiera VPC o NAT.
   #checkov:skip=CKV_AWS_272:ZIP reproducible desde SHA revisado, source_code_hash y CI antes de aprobación manual; AWS Signer queda fuera del alcance académico y se documenta el riesgo de no firmar artefactos.
 
-  reserved_concurrent_executions = 5
+  reserved_concurrent_executions = var.reservar_concurrencia ? 5 : -1
   tracing_config { mode = "Active" }
   function_name    = "${var.proyecto}-envio-avisos"
   role             = aws_iam_role.lambda["envio_avisos"].arn
@@ -222,11 +226,12 @@ resource "aws_lambda_function" "envio_avisos" {
 }
 
 resource "aws_lambda_function" "exporta_usuarios" {
+  #checkov:skip=CKV_AWS_115:Cuenta de demostración con cuota regional verificada de 10; se usa concurrencia compartida. reservar_concurrencia solo se activa tras ampliar la cuota y validar el mínimo sin reserva.
   dead_letter_config { target_arn = aws_sqs_queue.scheduler_dlq.arn }
   #checkov:skip=CKV_AWS_117:Solo usa endpoints públicos de AWS con TLS e IAM; no hay recursos privados ni conectividad interna que requiera VPC o NAT.
   #checkov:skip=CKV_AWS_272:ZIP reproducible desde SHA revisado, source_code_hash y CI antes de aprobación manual; AWS Signer queda fuera del alcance académico y se documenta el riesgo de no firmar artefactos.
 
-  reserved_concurrent_executions = 5
+  reserved_concurrent_executions = var.reservar_concurrencia ? 5 : -1
   tracing_config { mode = "Active" }
   function_name    = "${var.proyecto}-exporta-usuarios"
   role             = aws_iam_role.lambda["exporta_usuarios"].arn

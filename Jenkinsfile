@@ -24,6 +24,7 @@ pipeline {
     stage('Checkout') { steps { checkout scm } }
     stage('Herramientas') {
       steps {
+        sh 'mkdir -p reports "$TF_PLUGIN_CACHE_DIR"'
         sh 'node --version && npm --version && python --version && terraform version && aws --version && checkov --version'
         sh 'mkdir -p reports "$TF_PLUGIN_CACHE_DIR" && python scripts/verificar-entorno.py'
       }
@@ -76,7 +77,7 @@ pipeline {
           sh 'aws sts get-caller-identity --query Arn --output text'
           sh 'terraform -chdir=infra init -reconfigure -input=false -lockfile=readonly -backend-config="bucket=$STATE_BUCKET"'
           sh 'terraform -chdir=infra plan -input=false -var-file="$TFVARS_FILE" -out=produccion.tfplan'
-          sh 'terraform -chdir=infra show -json produccion.tfplan | python scripts/resumir-plan.py'
+          sh 'terraform -chdir=infra show -json produccion.tfplan | python scripts/resumir-plan.py --verificar-cuotas'
         }
       }
     }

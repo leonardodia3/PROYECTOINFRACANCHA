@@ -71,3 +71,9 @@ variable "rafaga_peticiones" {
   type    = number
   default = 200
 }
+
+variable "reservar_concurrencia" {
+  description = "Reservar concurrencia por función solo cuando la cuota regional permita conservar el mínimo sin reserva; cuentas nuevas con cuota 10 deben dejarlo en false"
+  type        = bool
+  default     = false
+}
