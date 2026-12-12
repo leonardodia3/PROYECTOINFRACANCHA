@@ -47,3 +47,5 @@ El 12 de diciembre de 2026 el bootstrap terminó, pero CloudFront rechazó crear
 El estado remoto conserva los recursos parciales. Al recibir confirmación de AWS, se vuelve a generar el plan por Jenkins en main, usando el mismo bucket y las variables privadas; nunca se vuelve a ejecutar desde estado vacío. Se contrastan las creaciones pendientes y cualquier cambio o destrucción antes de aprobar.
 
 Los alcances `solo-grafana` y `solo-presupuesto` son recuperaciones excepcionales del despliegue parcial con targets explícitos. Mantienen CI, validaciones y aprobación manual; omiten frontend y humo porque no son despliegues de aplicación. Para el presupuesto se usa correo directo, sin depender de la distribución o la clave de producción. La ejecución ordinaria sigue usando `ALCANCE=aplicacion` y un plan completo.
+
+La validación usa `TF_DATA_DIR` independiente en `.terraform-validacion/` por raíz. Así un workspace que ya desplegó puede volver a validar sin cargar su configuración S3 ni pedir credenciales. El directorio `.terraform/` del despliegue y el estado remoto se conservan; los lockfiles y checksums siguen siendo obligatorios.
