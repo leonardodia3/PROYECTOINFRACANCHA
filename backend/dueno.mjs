@@ -12,7 +12,11 @@ import {
 import { obtenerComplejo, obtenerCancha, horasDeAtencion, vistaCancha } from "./lib/catalogo.mjs";
 import { resumen } from "./lib/reportes.mjs";
 
-const s3 = new S3Client({});
+export const crearClienteFotos = (opciones = {}) => new S3Client({ ...opciones, requestChecksumCalculation: "WHEN_REQUIRED" });
+const s3 = crearClienteFotos();
+export const firmarFoto = (bucket, key, tipo, cliente = s3) => getSignedUrl(cliente,
+  new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: tipo }),
+  { expiresIn: 300, signableHeaders: new Set(["content-type"]) });
 const DUENO = ["dueno"];
 
 async function complejoPropio(complejoId, usuario) {
@@ -193,7 +197,7 @@ export const handler = crearHandler({
       const ext = tipos[body.tipo];
       if (!ext) throw new ErrorHttp(400, "Solo se aceptan imágenes JPG, PNG o WEBP");
       const key = `fotos/${cancha.canchaId}/${nuevoId()}.${ext}`;
-      const url = await getSignedUrl(s3, new PutObjectCommand({ Bucket: process.env.BUCKET_FOTOS, Key: key, ContentType: body.tipo }), { expiresIn: 300 });
+      const url = await firmarFoto(process.env.BUCKET_FOTOS, key, body.tipo);
       return { url, key, ruta: `/${key}` };
     },
   },
