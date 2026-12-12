@@ -9,6 +9,7 @@ data "archive_file" "backend" {
 
 locals {
   env_tablas = {
+    PROYECTO       = var.proyecto
     TABLA_CATALOGO = aws_dynamodb_table.catalogo.name
     TABLA_RESERVAS = aws_dynamodb_table.reservas.name
   }
@@ -16,14 +17,10 @@ locals {
   env_api_extra = {
     buscar         = {}
     disponibilidad = {}
-    reservas = {
-      GRUPO_RECORDATORIOS = aws_scheduler_schedule_group.recordatorios.name
-      COLA_AVISOS_ARN     = aws_sqs_queue.avisos.arn
-      ROL_SCHEDULER_ARN   = aws_iam_role.scheduler_recordatorios.arn
-    }
-    perfil = { SNS_PLATAFORMA_ARN = aws_sns_platform_application.fcm.arn }
-    dueno  = { BUCKET_FOTOS = aws_s3_bucket.fotos.bucket }
-    admin  = { USER_POOL_ID = aws_cognito_user_pool.usuarios.id }
+    reservas       = {}
+    perfil         = { SNS_PLATAFORMA_ARN = local.habilitar_push ? aws_sns_platform_application.fcm[0].arn : "" }
+    dueno          = { BUCKET_FOTOS = aws_s3_bucket.fotos.bucket }
+    admin          = { USER_POOL_ID = aws_cognito_user_pool.usuarios.id }
   }
 
   todas_las_lambdas = concat(keys(local.lambdas_api), ["post_registro", "evento_aviso", "envio_avisos", "exporta_usuarios"])
@@ -64,14 +61,13 @@ locals {
     reservas = [
       { Effect = "Allow", Action = ["dynamodb:GetItem"], Resource = local.tablas_arn.catalogo },
       { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"], Resource = local.tablas_arn.reservas },
-      { Effect = "Allow", Action = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule"], Resource = "arn:aws:scheduler:us-east-1:${local.cuenta}:schedule/${aws_scheduler_schedule_group.recordatorios.name}/*" },
-      { Effect = "Allow", Action = ["iam:PassRole"], Resource = aws_iam_role.scheduler_recordatorios.arn },
     ]
-    perfil = [
+    perfil = concat([
       { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"], Resource = local.tablas_arn.reservas },
-      { Effect = "Allow", Action = ["sns:CreatePlatformEndpoint"], Resource = aws_sns_platform_application.fcm.arn },
-      { Effect = "Allow", Action = ["sns:DeleteEndpoint", "sns:SetEndpointAttributes"], Resource = "arn:aws:sns:us-east-1:${local.cuenta}:endpoint/GCM/${aws_sns_platform_application.fcm.name}/*" },
-    ]
+      ], local.habilitar_push ? [
+      { Effect = "Allow", Action = ["sns:CreatePlatformEndpoint"], Resource = aws_sns_platform_application.fcm[0].arn },
+      { Effect = "Allow", Action = ["sns:DeleteEndpoint", "sns:SetEndpointAttributes"], Resource = "arn:aws:sns:us-east-1:${local.cuenta}:endpoint/GCM/${aws_sns_platform_application.fcm[0].name}/*" },
+    ] : [])
     dueno = [
       { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"], Resource = local.tablas_arn.catalogo },
       { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"], Resource = local.tablas_arn.reservas },
@@ -88,16 +84,20 @@ locals {
       { Effect = "Allow", Action = ["dynamodb:PutItem"], Resource = local.tablas_arn.reservas },
     ]
     evento_aviso = [
+      { Effect = "Allow", Action = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule"], Resource = "arn:aws:scheduler:us-east-1:${local.cuenta}:schedule/${aws_scheduler_schedule_group.recordatorios.name}/*" },
+      { Effect = "Allow", Action = ["iam:PassRole"], Resource = aws_iam_role.scheduler_recordatorios.arn },
+      { Effect = "Allow", Action = ["dynamodb:GetItem"], Resource = local.tablas_arn.reservas },
+      { Effect = "Allow", Action = ["sqs:SendMessage"], Resource = aws_sqs_queue.streams_dlq.arn },
       { Effect = "Allow", Action = ["dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator", "dynamodb:ListStreams"], Resource = aws_dynamodb_table.reservas.stream_arn },
       { Effect = "Allow", Action = ["sqs:SendMessage"], Resource = aws_sqs_queue.avisos.arn },
     ]
-    envio_avisos = [
+    envio_avisos = concat([
       { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], Resource = aws_sqs_queue.avisos.arn },
       { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:UpdateItem"], Resource = local.tablas_arn.reservas },
-      { Effect = "Allow", Action = ["sns:Publish"], Resource = "arn:aws:sns:us-east-1:${local.cuenta}:endpoint/GCM/${aws_sns_platform_application.fcm.name}/*" },
-      { Effect = "Allow", Action = ["ses:SendEmail"], Resource = "*" },
-    ]
+      { Effect = "Allow", Action = ["ses:SendEmail"], Resource = aws_sesv2_email_identity.remitente.arn },
+    ], local.habilitar_push ? [{ Effect = "Allow", Action = ["sns:Publish"], Resource = "arn:aws:sns:us-east-1:${local.cuenta}:endpoint/GCM/${aws_sns_platform_application.fcm[0].name}/*" }] : [])
     exporta_usuarios = [
+      { Effect = "Allow", Action = ["sqs:SendMessage"], Resource = aws_sqs_queue.scheduler_dlq.arn },
       { Effect = "Allow", Action = ["cognito-idp:ListUsersInGroup"], Resource = aws_cognito_user_pool.usuarios.arn },
       { Effect = "Allow", Action = ["s3:PutObject"], Resource = "${aws_s3_bucket.copia_usuarios.arn}/usuarios/*" },
     ]
@@ -113,16 +113,25 @@ resource "aws_iam_role_policy" "lambda" {
 
 # ---------------------------------------------------------------- logs (retención 30 días)
 resource "aws_cloudwatch_log_group" "lambda" {
+  #checkov:skip=CKV_AWS_338:Retención diagnóstica de 30 días para minimizar datos personales; este curso no exige archivo de logs por un año.
   for_each          = toset(local.todas_las_lambdas)
   name              = "/aws/lambda/${var.proyecto}-${replace(each.key, "_", "-")}"
+  kms_key_id        = aws_kms_key.produccion.arn
   retention_in_days = 30
 }
 
 # ---------------------------------------------------------------- Lambdas de negocio (API)
 resource "aws_lambda_function" "api" {
+  #checkov:skip=CKV_AWS_116:Invocaciones síncronas de API/Cognito: los errores se devuelven al llamante; una DLQ de Lambda solo cubre invocación asíncrona.
+  #checkov:skip=CKV_AWS_117:Solo usa endpoints públicos de AWS con TLS e IAM; no hay recursos privados ni conectividad interna que requiera VPC o NAT.
+  #checkov:skip=CKV_AWS_272:ZIP reproducible desde SHA revisado, source_code_hash y CI antes de aprobación manual; AWS Signer queda fuera del alcance académico y se documenta el riesgo de no firmar artefactos.
+
+  reserved_concurrent_executions = 20
+  tracing_config { mode = "Active" }
   for_each         = local.lambdas_api
   function_name    = "${var.proyecto}-${each.key}"
   role             = aws_iam_role.lambda[each.key].arn
+  kms_key_arn      = aws_kms_key.produccion.arn
   runtime          = "nodejs22.x"
   architectures    = ["arm64"]
   handler          = each.value.handler
@@ -140,8 +149,15 @@ resource "aws_lambda_function" "api" {
 
 # ---------------------------------------------------------------- Lambdas internas
 resource "aws_lambda_function" "post_registro" {
+  #checkov:skip=CKV_AWS_116:Invocaciones síncronas de API/Cognito: los errores se devuelven al llamante; una DLQ de Lambda solo cubre invocación asíncrona.
+  #checkov:skip=CKV_AWS_117:Solo usa endpoints públicos de AWS con TLS e IAM; no hay recursos privados ni conectividad interna que requiera VPC o NAT.
+  #checkov:skip=CKV_AWS_272:ZIP reproducible desde SHA revisado, source_code_hash y CI antes de aprobación manual; AWS Signer queda fuera del alcance académico y se documenta el riesgo de no firmar artefactos.
+
+  reserved_concurrent_executions = 5
+  tracing_config { mode = "Active" }
   function_name    = "${var.proyecto}-post-registro"
   role             = aws_iam_role.lambda["post_registro"].arn
+  kms_key_arn      = aws_kms_key.produccion.arn
   runtime          = "nodejs22.x"
   architectures    = ["arm64"]
   handler          = "post-registro.handler"
@@ -155,8 +171,15 @@ resource "aws_lambda_function" "post_registro" {
 }
 
 resource "aws_lambda_function" "evento_aviso" {
+  #checkov:skip=CKV_AWS_116:Streams tiene destination_config.on_failure en aws_sqs_queue.streams_dlq; una DLQ de Lambda no controla este event source mapping.
+  #checkov:skip=CKV_AWS_117:Solo usa endpoints públicos de AWS con TLS e IAM; no hay recursos privados ni conectividad interna que requiera VPC o NAT.
+  #checkov:skip=CKV_AWS_272:ZIP reproducible desde SHA revisado, source_code_hash y CI antes de aprobación manual; AWS Signer queda fuera del alcance académico y se documenta el riesgo de no firmar artefactos.
+
+  reserved_concurrent_executions = 5
+  tracing_config { mode = "Active" }
   function_name    = "${var.proyecto}-evento-aviso"
   role             = aws_iam_role.lambda["evento_aviso"].arn
+  kms_key_arn      = aws_kms_key.produccion.arn
   runtime          = "nodejs22.x"
   architectures    = ["arm64"]
   handler          = "evento-aviso.handler"
@@ -164,14 +187,28 @@ resource "aws_lambda_function" "evento_aviso" {
   filename         = data.archive_file.backend.output_path
   source_code_hash = data.archive_file.backend.output_base64sha256
   environment {
-    variables = { COLA_AVISOS_URL = aws_sqs_queue.avisos.url }
+    variables = merge(local.env_tablas, {
+      COLA_AVISOS_URL     = aws_sqs_queue.avisos.url
+      COLA_AVISOS_ARN     = aws_sqs_queue.avisos.arn
+      KMS_SCHEDULER_ARN   = aws_kms_key.produccion.arn
+      SCHEDULER_DLQ_ARN   = aws_sqs_queue.scheduler_dlq.arn
+      GRUPO_RECORDATORIOS = aws_scheduler_schedule_group.recordatorios.name
+      ROL_SCHEDULER_ARN   = aws_iam_role.scheduler_recordatorios.arn
+    })
   }
   depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy.lambda]
 }
 
 resource "aws_lambda_function" "envio_avisos" {
+  #checkov:skip=CKV_AWS_116:SQS usa redrive_policy a avisos_dlq y ReportBatchItemFailures; no invocación asíncrona de Lambda.
+  #checkov:skip=CKV_AWS_117:Solo usa endpoints públicos de AWS con TLS e IAM; no hay recursos privados ni conectividad interna que requiera VPC o NAT.
+  #checkov:skip=CKV_AWS_272:ZIP reproducible desde SHA revisado, source_code_hash y CI antes de aprobación manual; AWS Signer queda fuera del alcance académico y se documenta el riesgo de no firmar artefactos.
+
+  reserved_concurrent_executions = 5
+  tracing_config { mode = "Active" }
   function_name    = "${var.proyecto}-envio-avisos"
   role             = aws_iam_role.lambda["envio_avisos"].arn
+  kms_key_arn      = aws_kms_key.produccion.arn
   runtime          = "nodejs22.x"
   architectures    = ["arm64"]
   handler          = "envio-avisos.handler"
@@ -185,8 +222,15 @@ resource "aws_lambda_function" "envio_avisos" {
 }
 
 resource "aws_lambda_function" "exporta_usuarios" {
+  dead_letter_config { target_arn = aws_sqs_queue.scheduler_dlq.arn }
+  #checkov:skip=CKV_AWS_117:Solo usa endpoints públicos de AWS con TLS e IAM; no hay recursos privados ni conectividad interna que requiera VPC o NAT.
+  #checkov:skip=CKV_AWS_272:ZIP reproducible desde SHA revisado, source_code_hash y CI antes de aprobación manual; AWS Signer queda fuera del alcance académico y se documenta el riesgo de no firmar artefactos.
+
+  reserved_concurrent_executions = 5
+  tracing_config { mode = "Active" }
   function_name    = "${var.proyecto}-exporta-usuarios"
   role             = aws_iam_role.lambda["exporta_usuarios"].arn
+  kms_key_arn      = aws_kms_key.produccion.arn
   runtime          = "nodejs22.x"
   architectures    = ["arm64"]
   handler          = "exporta-usuarios.handler"
@@ -201,4 +245,10 @@ resource "aws_lambda_function" "exporta_usuarios" {
     }
   }
   depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy.lambda]
+}
+
+resource "aws_iam_role_policy_attachment" "xray" {
+  for_each   = aws_iam_role.lambda
+  role       = each.value.name
+  policy_arn = "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
 }

@@ -61,6 +61,10 @@ resource "aws_dynamodb_table" "catalogo" {
     projection_type = "ALL"
   }
 
+  server_side_encryption {
+    enabled     = true
+    kms_key_arn = aws_kms_key.produccion.arn
+  }
   point_in_time_recovery {
     enabled = true # restauración a cualquier segundo de los últimos 35 días
   }
@@ -131,6 +135,10 @@ resource "aws_dynamodb_table" "reservas" {
     projection_type = "ALL"
   }
 
+  server_side_encryption {
+    enabled     = true
+    kms_key_arn = aws_kms_key.produccion.arn
+  }
   point_in_time_recovery {
     enabled = true
   }

@@ -7,7 +7,8 @@ const VERSION = "11.0.2";
 let messagingPromesa;
 
 export const pushSoportado = () => self.CANCHA_CONFIG?.entornoLocal ||
-  ("serviceWorker" in navigator && "PushManager" in window && "Notification" in window);
+  (Boolean(self.CANCHA_CONFIG?.firebase && self.CANCHA_CONFIG?.vapidKey) &&
+    "serviceWorker" in navigator && "PushManager" in window && "Notification" in window);
 
 async function obtenerMessaging() {
   messagingPromesa ??= (async () => {

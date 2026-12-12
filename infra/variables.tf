@@ -31,18 +31,20 @@ variable "habilitar_waf" {
   default     = true
 }
 
-variable "github_repo" {
-  description = "Repositorio que puede desplegar con OIDC, formato organizacion/repositorio"
-  type        = string
-}
 
 variable "fcm_service_account_json" {
   description = "Contenido del JSON de la cuenta de servicio de Firebase (para SNS push con FCM HTTP v1)"
   type        = string
   sensitive   = true
+  default     = ""
 }
 
 variable "firebase_web" {
+  validation {
+    condition     = (var.firebase_web == null) == (var.fcm_service_account_json == "")
+    error_message = "Configura firebase_web y fcm_service_account_json juntos, o deja ambos vacíos para usar SES."
+  }
+  default     = null
   description = "Configuración web de Firebase (consola de Firebase > Configuración del proyecto)"
   type = object({
     apiKey            = string

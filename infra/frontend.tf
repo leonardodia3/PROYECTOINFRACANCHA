@@ -1,10 +1,13 @@
 # S3 privado del frontend (HTML, CSS, JS), S3 privado de fotos y CloudFront delante de todo.
 
 resource "aws_s3_bucket" "web" {
+  #checkov:skip=CKV2_AWS_62:No existen consumidores de eventos de objetos en el diseño; las notificaciones de negocio proceden de DynamoDB Streams.
+  #checkov:skip=CKV_AWS_144:Frontend reproducible desde Git y Jenkins; la recuperación consiste en volver a publicar, no en mantener otro sitio activo.
   bucket = "${var.proyecto}-web-${local.cuenta}"
 }
 
 resource "aws_s3_bucket" "fotos" {
+  #checkov:skip=CKV2_AWS_62:No existen consumidores de eventos de objetos en el diseño; las notificaciones de negocio proceden de DynamoDB Streams.
   bucket = "${var.proyecto}-fotos-${local.cuenta}"
 }
 
@@ -37,6 +40,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "fotos" {
     id     = "versiones-anteriores-30-dias"
     status = "Enabled"
     filter {}
+    abort_incomplete_multipart_upload { days_after_initiation = 7 }
     noncurrent_version_expiration {
       noncurrent_days = 30
     }
@@ -91,6 +95,13 @@ locals {
 }
 
 resource "aws_cloudfront_distribution" "web" {
+  #checkov:skip=CKV_AWS_86:Los logs estándar v2 se configuran con aws_cloudwatch_log_delivery.cloudfront; logging_config corresponde a la entrega S3 heredada.
+  #checkov:skip=CKV_AWS_310:us-east-2 es recuperación por respaldo, no un origen web activo; failover de escrituras API no es seguro ni parte del diseño.
+  #checkov:skip=CKV_AWS_374:El catálogo es público y admite clientes que viajan; WAF controla abuso sin bloquear países completos.
+  #checkov:skip=CKV_AWS_174:Sin dominio propio AWS fija la política del certificado CloudFront; con dominio se exige TLSv1.2_2021. La limitación de la demo se documenta.
+  #checkov:skip=CKV2_AWS_32:Los tres behaviors usan la política administrada SecurityHeadersPolicy; el analizador no resuelve el ID administrado.
+  #checkov:skip=CKV2_AWS_47:La ACL asociada incluye explícitamente AWSManagedRulesKnownBadInputsRuleSet; el analizador no conecta web_acl_id condicional con count.
+
   enabled             = true
   is_ipv6_enabled     = true
   comment             = "Cancha Go"
@@ -137,24 +148,26 @@ resource "aws_cloudfront_distribution" "web" {
   }
 
   ordered_cache_behavior {
-    path_pattern           = "/fotos/*"
-    target_origin_id       = "fotos"
-    viewer_protocol_policy = "redirect-to-https"
-    allowed_methods        = ["GET", "HEAD"]
-    cached_methods         = ["GET", "HEAD"]
-    compress               = true
-    cache_policy_id        = local.politica_caching_optimized
+    path_pattern               = "/fotos/*"
+    target_origin_id           = "fotos"
+    viewer_protocol_policy     = "redirect-to-https"
+    allowed_methods            = ["GET", "HEAD"]
+    cached_methods             = ["GET", "HEAD"]
+    response_headers_policy_id = local.politica_cabeceras_seguridad
+    compress                   = true
+    cache_policy_id            = local.politica_caching_optimized
   }
 
   ordered_cache_behavior {
-    path_pattern             = "/api/*"
-    target_origin_id         = "api"
-    viewer_protocol_policy   = "https-only"
-    allowed_methods          = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
-    cached_methods           = ["GET", "HEAD"]
-    compress                 = true
-    cache_policy_id          = aws_cloudfront_cache_policy.api.id
-    origin_request_policy_id = local.politica_all_viewer_sin_host
+    path_pattern               = "/api/*"
+    target_origin_id           = "api"
+    viewer_protocol_policy     = "https-only"
+    allowed_methods            = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+    cached_methods             = ["GET", "HEAD"]
+    response_headers_policy_id = local.politica_cabeceras_seguridad
+    compress                   = true
+    cache_policy_id            = aws_cloudfront_cache_policy.api.id
+    origin_request_policy_id   = local.politica_all_viewer_sin_host
   }
 
   restrictions {
@@ -198,23 +211,26 @@ resource "aws_s3_bucket_policy" "fotos" {
   policy = data.aws_iam_policy_document.lectura_cloudfront["fotos"].json
 }
 
-# Configuración del frontend generada por Terraform (el resto de archivos lo sube GitHub Actions)
-resource "aws_s3_object" "config" {
-  bucket        = aws_s3_bucket.web.id
-  key           = "config.js"
-  content_type  = "application/javascript"
-  cache_control = "no-cache"
-  content = "self.CANCHA_CONFIG = ${jsonencode({
+# Configuración pública; el resto del frontend se publica desde Jenkins.
+locals {
+  frontend_config = {
     region         = "us-east-1"
     cognitoDominio = "${aws_cognito_user_pool_domain.login.domain}.auth.us-east-1.amazoncognito.com"
     clientId       = aws_cognito_user_pool_client.web.id
-    firebase = {
+    firebase = var.firebase_web == null ? null : {
       apiKey            = var.firebase_web.apiKey
       authDomain        = var.firebase_web.authDomain
       projectId         = var.firebase_web.projectId
       messagingSenderId = var.firebase_web.messagingSenderId
       appId             = var.firebase_web.appId
     }
-    vapidKey = var.firebase_web.vapidKey
-  })};\n"
+    vapidKey = try(var.firebase_web.vapidKey, "")
+  }
+}
+resource "aws_s3_object" "config" {
+  bucket        = aws_s3_bucket.web.id
+  key           = "config.js"
+  content_type  = "application/javascript"
+  cache_control = "no-cache"
+  content       = format("self.CANCHA_CONFIG = %s;\n", jsonencode(local.frontend_config))
 }

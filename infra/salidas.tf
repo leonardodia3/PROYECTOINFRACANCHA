@@ -31,9 +31,6 @@ output "api_endpoint_directo" {
   value       = aws_apigatewayv2_api.api.api_endpoint
 }
 
-output "rol_github_actions_arn" {
-  value = aws_iam_role.github_actions.arn
-}
 
 output "nameservers_route53" {
   description = "Registrar estos servidores DNS en NIC.pe (solo si se usa dominio propio)"

@@ -13,12 +13,14 @@ resource "aws_backup_region_settings" "produccion" {
 }
 
 resource "aws_backup_vault" "produccion" {
-  name = "${var.proyecto}-boveda"
+  kms_key_arn = aws_kms_key.produccion.arn
+  name        = "${var.proyecto}-boveda"
 }
 
 resource "aws_backup_vault" "recuperacion" {
-  provider = aws.recuperacion
-  name     = "${var.proyecto}-boveda-copia"
+  kms_key_arn = aws_kms_key.recuperacion.arn
+  provider    = aws.recuperacion
+  name        = "${var.proyecto}-boveda-copia"
 }
 
 resource "aws_backup_plan" "tablas" {
@@ -82,4 +84,18 @@ resource "aws_backup_selection" "tablas" {
   plan_id      = aws_backup_plan.tablas.id
   iam_role_arn = aws_iam_role.backup.arn
   resources    = [aws_dynamodb_table.catalogo.arn, aws_dynamodb_table.reservas.arn]
+}
+
+resource "aws_backup_region_settings" "recuperacion" {
+  provider                            = aws.recuperacion
+  resource_type_opt_in_preference     = { DynamoDB = true }
+  resource_type_management_preference = { DynamoDB = true }
+}
+resource "aws_iam_role_policy" "backup_claves" {
+  role = aws_iam_role.backup.id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [
+    { Effect = "Allow", Action = ["kms:Decrypt", "kms:Encrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:DescribeKey"], Resource = [aws_kms_key.produccion.arn, aws_kms_key.recuperacion.arn] },
+    { Effect = "Allow", Action = ["kms:CreateGrant"], Resource = [aws_kms_key.produccion.arn, aws_kms_key.recuperacion.arn], Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" } } },
+    { Effect = "Allow", Action = ["backup:CopyIntoBackupVault"], Resource = aws_backup_vault.recuperacion.arn }
+  ] })
 }

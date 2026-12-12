@@ -2,7 +2,6 @@
 email_alertas = "equipo@ejemplo.com"
 admin_email   = "admin@ejemplo.com"
 ses_remitente = "avisos@ejemplo.com"
-github_repo   = "mi-organizacion/cancha-go"
 
 # Dominio propio (obligatorio en producción). Vacío = se usa la dirección de CloudFront.
 dominio       = ""

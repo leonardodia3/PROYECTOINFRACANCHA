@@ -1,7 +1,8 @@
 # CloudWatch (5xx, 429/4xx, latencia p95, errores de Lambda, DLQ), AWS Budgets y SNS alertas.
 
 resource "aws_sns_topic" "alertas" {
-  name = "${var.proyecto}-alertas"
+  kms_master_key_id = aws_kms_key.produccion.arn
+  name              = "${var.proyecto}-alertas"
 }
 
 resource "aws_sns_topic_subscription" "alertas_correo" {

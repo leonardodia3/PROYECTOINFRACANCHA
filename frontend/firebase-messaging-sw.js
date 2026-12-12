@@ -6,5 +6,7 @@ importScripts(
   "https://www.gstatic.com/firebasejs/11.0.2/firebase-messaging-compat.js",
 );
 
-firebase.initializeApp(self.CANCHA_CONFIG.firebase);
-firebase.messaging();
+if (self.CANCHA_CONFIG?.firebase) {
+  firebase.initializeApp(self.CANCHA_CONFIG.firebase);
+  firebase.messaging();
+}
