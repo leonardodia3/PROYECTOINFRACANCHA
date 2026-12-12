@@ -40,11 +40,14 @@ pipeline {
     stage('Checkov') {
       steps { sh 'python scripts/verificar-checkov.py' }
     }
-    stage('Terraform fmt y validate') {
+    stage('Terraform init') {
       steps {
-        sh 'terraform -chdir=infra fmt -check -recursive'
-        sh 'for folder in infra infra/bootstrap infra/terraform/environments/staging; do terraform -chdir="$folder" init -backend=false -input=false -lockfile=readonly && terraform -chdir="$folder" validate -no-color || exit 1; done'
+        sh 'python scripts/inicializar-terraform.py infra && python scripts/inicializar-terraform.py infra/bootstrap && python scripts/inicializar-terraform.py infra/terraform/environments/staging'
       }
+    }
+    stage('Terraform fmt') { steps { sh 'terraform -chdir=infra fmt -check -recursive' } }
+    stage('Terraform validate') {
+      steps { sh 'for folder in infra infra/bootstrap infra/terraform/environments/staging; do terraform -chdir="$folder" validate -no-color || exit 1; done' }
     }
     stage('Preparar producción') {
       when { expression { params.DESPLEGAR || params.BOOTSTRAP } }
@@ -85,21 +88,43 @@ pipeline {
       when { expression { params.DESPLEGAR } }
       steps { input message: 'Revisaste cuenta, regiones, recursos, destrucciones y costos del plan. ¿Autorizar apply y publicación?', ok: 'Autorizar producción' }
     }
-    stage('Aplicar y publicar') {
+    stage('Terraform apply') {
       when { expression { params.DESPLEGAR } }
       steps {
         withCredentials([file(credentialsId: 'cancha-go-aws', variable: 'AWS_CONFIG_FILE')]) {
           sh 'python scripts/verificar-ci.py'
           sh 'terraform -chdir=infra apply -input=false produccion.tfplan'
+        }
+      }
+    }
+    stage('Publicar frontend') {
+      when { expression { params.DESPLEGAR } }
+      steps {
+        withCredentials([file(credentialsId: 'cancha-go-aws', variable: 'AWS_CONFIG_FILE')]) {
           sh 'aws s3 sync frontend "s3://$(terraform -chdir=infra output -raw bucket_web)" --delete --exclude config.js --exclude config.ejemplo.js'
+        }
+      }
+    }
+    stage('Invalidar CloudFront') {
+      when { expression { params.DESPLEGAR } }
+      steps {
+        withCredentials([file(credentialsId: 'cancha-go-aws', variable: 'AWS_CONFIG_FILE')]) {
           sh 'aws cloudfront create-invalidation --distribution-id "$(terraform -chdir=infra output -raw distribucion_id)" --paths "/*" --query Invalidation.Id --output text > reports/invalidation-id.txt'
           sh 'aws cloudfront wait invalidation-completed --distribution-id "$(terraform -chdir=infra output -raw distribucion_id)" --id "$(cat reports/invalidation-id.txt)"'
+        }
+      }
+    }
+    stage('Prueba de humo') {
+      when { expression { params.DESPLEGAR } }
+      steps {
+        withCredentials([file(credentialsId: 'cancha-go-aws', variable: 'AWS_CONFIG_FILE')]) {
           sh 'curl --fail --silent --show-error --retry 5 --retry-delay 10 "$(terraform -chdir=infra output -raw url_app)/api/health" > reports/health.json'
           sh 'python scripts/verificar-health.py reports/health.json'
         }
       }
     }
   }
+
   post {
     always {
       junit testResults: 'reports/*.xml', allowEmptyResults: true, keepLongStdio: false
