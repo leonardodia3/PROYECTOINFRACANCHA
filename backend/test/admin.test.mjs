@@ -1,0 +1,21 @@
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { mockClient } from "aws-sdk-client-mock";
+import { DynamoDBDocumentClient, GetCommand, UpdateCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { CognitoIdentityProviderClient, AdminAddUserToGroupCommand } from "@aws-sdk/client-cognito-identity-provider";
+Object.assign(process.env,{ TABLA_CATALOGO:"catalogo",TABLA_RESERVAS:"reservas",ORIGIN_SECRET:"s",USER_POOL_ID:"pool" });
+const db=mockClient(DynamoDBDocumentClient),cg=mockClient(CognitoIdentityProviderClient);
+const { handler }=await import("../admin.mjs");
+beforeEach(()=>{ db.reset();cg.reset(); });
+const evento={routeKey:"POST /api/admin/solicitudes/{complejoId}/{accion}",headers:{"x-origin-verify":"s"},pathParameters:{complejoId:"c1",accion:"aprobar"},requestContext:{authorizer:{jwt:{claims:{sub:"admin",username:"admin","cognito:groups":"admin"}}}}};
+test("una aprobación interrumpida puede reconciliar el grupo sin repetir la actualización de estado",async()=>{
+ const c={complejoId:"c1",estado:"PENDIENTE",ownerUsername:"owner",ciudadSlug:"trujillo",ciudad:"Trujillo"};
+ db.on(GetCommand).resolvesOnce({Item:c}).resolves({Item:{...c,estado:"APROBADO"}});
+ db.on(UpdateCommand).resolves({});db.on(PutCommand).resolves({});
+ cg.on(AdminAddUserToGroupCommand).rejectsOnce(new Error("Fallo de Cognito simulado")).resolves({});
+ assert.equal((await handler(evento)).statusCode,500);
+ const result=await handler(evento);assert.equal(result.statusCode,200,result.body);
+ assert.equal(db.commandCalls(UpdateCommand).length,1);
+ assert.equal(cg.commandCalls(AdminAddUserToGroupCommand).length,2);
+ assert.equal(JSON.parse(result.body).estado,"APROBADO");
+});

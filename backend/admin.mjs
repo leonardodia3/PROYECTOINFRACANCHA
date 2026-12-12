@@ -49,9 +49,9 @@ export const handler = crearHandler({
     grupos: ADMIN,
     fn: async ({ usuario, p, body }) => {
       const c = await obtenerComplejo(p.complejoId);
-      if (c.estado !== "PENDIENTE") throw new ErrorHttp(400, "La solicitud ya fue revisada");
+      if (c.estado !== "PENDIENTE" && !(p.accion === "aprobar" && c.estado === "APROBADO")) throw new ErrorHttp(400, "La solicitud ya fue revisada");
       if (p.accion === "aprobar") {
-        await ddb.send(new UpdateCommand({
+        if (c.estado === "PENDIENTE") await ddb.send(new UpdateCommand({
           TableName: TABLA_CATALOGO, Key: claves.complejo(c.complejoId),
           UpdateExpression: "SET estado = :a, gsi3pk = :g, aprobadoEn = :t",
           ConditionExpression: "estado = :p",
@@ -61,7 +61,7 @@ export const handler = crearHandler({
         await ddb.send(new PutCommand({ TableName: TABLA_CATALOGO, Item: { pk: "CIUDAD", sk: c.ciudadSlug, slug: c.ciudadSlug, nombre: c.ciudad } }));
         // El solicitante pasa al grupo "dueno" (lo verá al volver a iniciar sesión)
         await cognito.send(new AdminAddUserToGroupCommand({ UserPoolId: POOL, Username: c.ownerUsername, GroupName: "dueno" }));
-        await auditar(usuario, "COMPLEJO_APROBADO", { complejoId: c.complejoId });
+        await auditar(usuario, c.estado === "PENDIENTE" ? "COMPLEJO_APROBADO" : "COMPLEJO_APROBACION_RECONCILIADA", { complejoId: c.complejoId });
         return { estado: "APROBADO" };
       }
       if (p.accion === "rechazar") {
