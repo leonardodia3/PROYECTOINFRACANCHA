@@ -18,6 +18,7 @@ const evento = (routeKey, grupos, extra = {}) => ({
 test("lee los grupos de Cognito en sus distintos formatos", () => {
   assert.deepEqual(leerGrupos("[cliente dueno]"), ["cliente", "dueno"]);
   assert.deepEqual(leerGrupos("admin"), ["admin"]);
+  assert.deepEqual(leerGrupos('["cliente", "dueno"]'), ["cliente", "dueno"]);
   assert.deepEqual(leerGrupos(undefined), []);
 });
 

@@ -39,7 +39,7 @@ export function respuesta(status, cuerpo) {
 export function leerGrupos(valor) {
   if (!valor) return [];
   if (Array.isArray(valor)) return valor;
-  return String(valor).replace(/[[\]]/g, "").split(/[\s,]+/).filter(Boolean);
+  return String(valor).replaceAll('"', "").replace(/[[\]]/g, "").split(/[\s,]+/).filter(Boolean);
 }
 
 export function usuarioDelEvento(event) {
