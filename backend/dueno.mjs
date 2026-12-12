@@ -47,7 +47,7 @@ function datosCancha(body) {
     throw new ErrorHttp(400, "La hora de cierre debe ser mayor que la de apertura (máximo 24)");
   }
   const precio = Number(body.precio);
-  if (!(precio > 0)) throw new ErrorHttp(400, "Precio inválido");
+  if (!Number.isFinite(precio) || !(precio > 0)) throw new ErrorHttp(400, "Precio inválido");
   return { nombre: requerido(body.nombre, "el nombre").slice(0, 60), deporte: validarDeporte(body.deporte), precio, horaApertura, horaCierre };
 }
 
@@ -263,26 +263,33 @@ export const handler = crearHandler({
       const r = await reservaDeMiComplejo(p.id, usuario);
       if (r.estado !== "CONFIRMADA") throw new ErrorHttp(400, "La reserva no está confirmada");
       if (horasHasta(r.fecha, r.hora) > 0) throw new ErrorHttp(400, "Solo se marca la inasistencia después de la hora de inicio");
-      await ddb.send(new UpdateCommand({
+      const cambios = [{ Update: {
         TableName: TABLA_RESERVAS, Key: claves.reserva(r.id),
-        UpdateExpression: "SET estado = :n", ConditionExpression: "estado = :c",
-        ExpressionAttributeValues: { ":n": "NO_SHOW", ":c": "CONFIRMADA" },
-      }));
+        UpdateExpression: "SET estado = :n",
+        ConditionExpression: "estado = :c AND fecha = :fecha AND hora = :hora",
+        ExpressionAttributeValues: { ":n": "NO_SHOW", ":c": "CONFIRMADA", ":fecha": r.fecha, ":hora": r.hora },
+      } }];
       let bloqueadoHasta = null;
       if (r.clienteId) {
-        const perfil = (await ddb.send(new GetCommand({ TableName: TABLA_RESERVAS, Key: claves.perfil(r.clienteId) }))).Item || {};
+        const perfil = (await ddb.send(new GetCommand({ TableName: TABLA_RESERVAS, Key: claves.perfil(r.clienteId), ConsistentRead: true }))).Item || {};
         const limite = Date.now() - DIAS_VENTANA_INASISTENCIAS * 86400000;
         const inasistencias = [...(perfil.inasistencias || []).filter((t) => Date.parse(t) >= limite), new Date().toISOString()];
         if (inasistencias.length >= INASISTENCIAS_PARA_BLOQUEO) {
           bloqueadoHasta = new Date(Date.now() + DIAS_BLOQUEO * 86400000).toISOString();
         }
-        await ddb.send(new UpdateCommand({
+        cambios.push({ Update: {
           TableName: TABLA_RESERVAS, Key: claves.perfil(r.clienteId),
           UpdateExpression: bloqueadoHasta ? "SET inasistencias = :i, bloqueadoHasta = :b" : "SET inasistencias = :i",
-          ExpressionAttributeValues: bloqueadoHasta ? { ":i": inasistencias, ":b": bloqueadoHasta } : { ":i": inasistencias },
-        }));
+          ConditionExpression: perfil.inasistencias === undefined ? "attribute_not_exists(inasistencias)" : "inasistencias = :previas",
+          ExpressionAttributeValues: {
+            ":i": inasistencias,
+            ...(bloqueadoHasta ? { ":b": bloqueadoHasta } : {}),
+            ...(perfil.inasistencias === undefined ? {} : { ":previas": perfil.inasistencias }),
+          },
+        } });
       }
-      await ddb.send(new PutCommand({ TableName: TABLA_RESERVAS, Item: itemAuditoria(usuario.sub, "NO_SHOW", { reservaId: r.id, bloqueadoHasta }) }));
+      cambios.push({ Put: { TableName: TABLA_RESERVAS, Item: itemAuditoria(usuario.sub, "NO_SHOW", { reservaId: r.id, bloqueadoHasta }) } });
+      await ddb.send(new TransactWriteCommand({ TransactItems: cambios }));
       return { ok: true, bloqueadoHasta };
     },
   },

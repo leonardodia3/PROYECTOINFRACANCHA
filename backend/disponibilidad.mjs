@@ -6,6 +6,7 @@ import { obtenerCanchaPublica, horasDeAtencion } from "./lib/catalogo.mjs";
 export async function calcularDisponibilidad(cancha, fecha, ahora = new Date()) {
   const r = await ddb.send(new QueryCommand({
     TableName: TABLA_RESERVAS,
+    ConsistentRead: true,
     KeyConditionExpression: "pk = :pk",
     ExpressionAttributeValues: { ":pk": `SLOT#${cancha.canchaId}#${fecha}` },
   }));

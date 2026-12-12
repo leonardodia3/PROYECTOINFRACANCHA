@@ -1,4 +1,5 @@
 // Código compartido por todas las Lambdas de la API.
+import { metrica } from "./metricas.mjs";
 import { randomUUID } from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
@@ -63,7 +64,9 @@ function leerCuerpo(event) {
   if (!event?.body) return {};
   const texto = event.isBase64Encoded ? Buffer.from(event.body, "base64").toString("utf8") : event.body;
   try {
-    return JSON.parse(texto);
+    const cuerpo = JSON.parse(texto);
+    if (!cuerpo || typeof cuerpo !== "object" || Array.isArray(cuerpo)) throw new Error("Objeto requerido");
+    return cuerpo;
   } catch {
     throw new ErrorHttp(400, "El cuerpo debe ser JSON");
   }
@@ -81,7 +84,7 @@ export function crearHandler(rutas) {
       if (!ruta) throw new ErrorHttp(404, "Ruta no encontrada");
       const usuario = usuarioDelEvento(event);
       if (!ruta.publica && !usuario) throw new ErrorHttp(401, "Inicia sesión");
-      if (ruta.grupos && !ruta.grupos.some((g) => usuario.grupos.includes(g))) {
+      if (ruta.grupos && !ruta.grupos.some((g) => usuario?.grupos.includes(g))) {
         throw new ErrorHttp(403, "Tu cuenta no tiene permiso para esta acción");
       }
       const resultado = await ruta.fn({
@@ -95,6 +98,7 @@ export function crearHandler(rutas) {
     } catch (e) {
       if (e instanceof ErrorHttp) return respuesta(e.status, { error: e.message });
       if (e?.name === "TransactionCanceledException" || e?.name === "ConditionalCheckFailedException") {
+        metrica("Conflictos");
         return respuesta(409, { error: "El horario ya no está disponible o el dato cambió. Actualiza e inténtalo otra vez." });
       }
       console.error(e);
@@ -108,17 +112,22 @@ export function requerido(valor, nombre) {
   if (valor === undefined || valor === null || String(valor).trim() === "") {
     throw new ErrorHttp(400, `Falta ${nombre}`);
   }
-  return typeof valor === "string" ? valor.trim() : valor;
+  if (typeof valor !== "string") throw new ErrorHttp(400, `${nombre} debe ser texto`);
+  return valor.trim();
 }
 
 export function validarFecha(fecha) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha || "") || Number.isNaN(Date.parse(`${fecha}T00:00:00Z`))) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha || "") || Number.isNaN(Date.parse(`${fecha}T00:00:00Z`)) ||
+      new Date(`${fecha}T00:00:00Z`).toISOString().slice(0, 10) !== fecha) {
     throw new ErrorHttp(400, "Fecha inválida (formato AAAA-MM-DD)");
   }
   return fecha;
 }
 
 export function validarHora(hora) {
+  if ((typeof hora !== "number" && typeof hora !== "string") || String(hora).trim() === "") {
+    throw new ErrorHttp(400, "Hora inválida (0 a 23)");
+  }
   const h = Number(hora);
   if (!Number.isInteger(h) || h < 0 || h > 23) throw new ErrorHttp(400, "Hora inválida (0 a 23)");
   return h;

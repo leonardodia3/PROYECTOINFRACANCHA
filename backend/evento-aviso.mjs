@@ -1,3 +1,5 @@
+import { sincronizarRecordatorio } from "./lib/recordatorios.mjs";
+import { metrica } from "./lib/metricas.mjs";
 // Lambda "evento → aviso": lee DynamoDB Streams de la tabla de reservas y deja un mensaje en SQS.
 // El filtro del event source mapping solo deja pasar ítems RESERVA#.
 import { unmarshall } from "@aws-sdk/util-dynamodb";
@@ -29,11 +31,24 @@ export function construirAviso(tipoEvento, antes, despues) {
   return null;
 }
 
+export function metricaDeReserva(tipoEvento, antes, despues) {
+  if (tipoEvento === "INSERT" && despues?.estado === "CONFIRMADA") return "Reservas";
+  if (tipoEvento !== "MODIFY" || antes?.estado !== "CONFIRMADA" || !despues) return null;
+  if (despues.estado === "CANCELADA") return "Cancelaciones";
+  if (despues.estado === "NO_SHOW") return "Inasistencias";
+  if (despues.estado === "CONFIRMADA" && (antes.fecha !== despues.fecha || antes.hora !== despues.hora)) return "Reprogramaciones";
+  return null;
+}
+
 export const handler = async (event) => {
   const mensajes = [];
+  const metricas = [];
   for (const rec of event.Records || []) {
     const antes = rec.dynamodb?.OldImage ? unmarshall(rec.dynamodb.OldImage) : null;
     const despues = rec.dynamodb?.NewImage ? unmarshall(rec.dynamodb.NewImage) : null;
+    if (rec.eventName === "INSERT" || rec.eventName === "MODIFY") await sincronizarRecordatorio(antes, despues);
+    const cambio = metricaDeReserva(rec.eventName, antes, despues);
+    if (cambio) metricas.push(cambio);
     const aviso = construirAviso(rec.eventName, antes, despues);
     if (aviso) mensajes.push({ ...aviso, reservaId: (despues || antes).id, clienteId: (despues || antes).clienteId });
   }
@@ -45,5 +60,6 @@ export const handler = async (event) => {
     }));
     if (r.Failed?.length) throw new Error(`No se pudieron encolar ${r.Failed.length} avisos`); // Streams reintenta
   }
+  for (const nombre of metricas) metrica(nombre);
   return { encolados: mensajes.length };
 };

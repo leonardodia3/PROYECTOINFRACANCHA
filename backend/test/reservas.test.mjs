@@ -24,7 +24,7 @@ const evento = (routeKey, body, pathParameters) => ({
 
 beforeEach(() => { ddbMock.reset(); schedMock.reset(); });
 
-test("reservar usa una transacción que falla si el slot ya existe y crea el recordatorio", async () => {
+test("reservar confirma una transacción y deja los efectos secundarios a Streams", async () => {
   ddbMock.on(GetCommand, { TableName: "reservas" }).resolves({ Item: { nombre: "Ana" } });
   ddbMock.on(GetCommand, { TableName: "catalogo" }).resolves({ Item: cancha });
   ddbMock.on(TransactWriteCommand).resolves({});
@@ -36,9 +36,7 @@ test("reservar usa una transacción que falla si el slot ya existe y crea el rec
   assert.equal(tx[0].Put.ConditionExpression, "attribute_not_exists(pk)");
   assert.equal(tx[0].Put.Item.pk, `SLOT#k1#${manana}`);
   assert.equal(tx[1].Put.Item.estado, "CONFIRMADA");
-  const sch = schedMock.commandCalls(CreateScheduleCommand)[0].args[0].input;
-  assert.equal(sch.ScheduleExpression, `at(${manana}T18:00:00)`, "2 horas antes, en hora de Lima");
-  assert.equal(sch.ScheduleExpressionTimezone, "America/Lima");
+  assert.equal(schedMock.calls().length, 0, "Streams programa el recordatorio tras confirmar la reserva");
 });
 
 test("si otro cliente tomó el horario, responde 409", async () => {
@@ -57,10 +55,9 @@ test("un cliente bloqueado por inasistencias no puede reservar", async () => {
 });
 
 test("no se puede cancelar a menos de 2 horas", async () => {
-  const hoy = new Date(Date.now() - 5 * 3600000);
-  const fecha = hoy.toISOString().slice(0, 10);
-  const hora = hoy.getUTCHours() + 1;
-  if (hora > 23) return; // cerca de medianoche no aplica
+  const proxima = new Date(Date.now() + 3600000 - 5 * 3600000);
+  const fecha = proxima.toISOString().slice(0, 10);
+  const hora = proxima.getUTCHours();
   ddbMock.on(GetCommand).resolves({ Item: { id: "r1", clienteId: "u1", estado: "CONFIRMADA", fecha, hora, canchaId: "k1" } });
   const r = await handler(evento("DELETE /api/reservas/{id}", null, { id: "r1" }));
   assert.equal(r.statusCode, 400);
@@ -80,7 +77,7 @@ const reservaConfirmada = {
   complejoId: "c1", canchaId: "k1", fecha: manana, hora: 20,
 };
 
-test("reprogramar libera el horario anterior y sustituye el recordatorio", async () => {
+test("reprogramar libera el horario anterior en la transacción", async () => {
   ddbMock.on(GetCommand, { TableName: "reservas" }).resolves({ Item: reservaConfirmada });
   ddbMock.on(GetCommand, { TableName: "catalogo" }).resolves({ Item: cancha });
   ddbMock.on(TransactWriteCommand).resolves({});
@@ -96,8 +93,8 @@ test("reprogramar libera el horario anterior y sustituye el recordatorio", async
   assert.equal(nuevo.Put.Item.sk, "HORA#21");
   assert.equal(nuevo.Put.ConditionExpression, "attribute_not_exists(pk)");
   assert.equal(reserva.Update.ExpressionAttributeValues[":h"], 21);
-  assert.equal(schedMock.commandCalls(DeleteScheduleCommand)[0].args[0].input.Name, "rec-r1");
-  assert.equal(schedMock.commandCalls(CreateScheduleCommand)[0].args[0].input.ScheduleExpression, `at(${manana}T19:00:00)`);
+  assert.equal(schedMock.calls().length, 0);
+
 });
 
 test("reprogramar a un horario ocupado conserva el recordatorio anterior", async () => {
@@ -127,5 +124,37 @@ test("cancelar libera el horario aunque el recordatorio ya no exista", async () 
   assert.equal(horario.Delete.Key.sk, "HORA#20");
   assert.equal(horario.Delete.ExpressionAttributeValues[":id"], "r1");
   assert.equal(reserva.Update.ExpressionAttributeValues[":c"], "CANCELADA");
-  assert.equal(schedMock.commandCalls(DeleteScheduleCommand)[0].args[0].input.Name, "rec-r1");
+  assert.equal(schedMock.calls().length, 0);
+});
+
+test("reprogramar al mismo horario no crea una transacción inválida ni cambia el recordatorio", async () => {
+  ddbMock.on(GetCommand, { TableName: "reservas" }).resolves({ Item: reservaConfirmada });
+  ddbMock.on(GetCommand, { TableName: "catalogo" }).resolves({ Item: cancha });
+  const r = await handler(evento("PUT /api/reservas/{id}", { fecha: manana, hora: 20 }, { id: "r1" }));
+  assert.equal(r.statusCode, 200, r.body);
+  assert.equal(ddbMock.commandCalls(TransactWriteCommand).length, 0);
+  assert.equal(schedMock.calls().length, 0);
+});
+test("reprogramar verifica que el horario leído no haya cambiado simultáneamente", async () => {
+  ddbMock.on(GetCommand, { TableName: "reservas" }).resolves({ Item: reservaConfirmada });
+  ddbMock.on(GetCommand, { TableName: "catalogo" }).resolves({ Item: cancha });
+  const conflicto = new Error("Cambio concurrente"); conflicto.name = "TransactionCanceledException";
+  ddbMock.on(TransactWriteCommand).rejects(conflicto);
+  const r = await handler(evento("PUT /api/reservas/{id}", { fecha: manana, hora: 21 }, { id: "r1" }));
+  assert.equal(r.statusCode, 409);
+  const update = ddbMock.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems[2].Update;
+  assert.match(update.ConditionExpression, /fecha = :anteriorFecha AND hora = :anteriorHora/);
+  assert.equal(update.ExpressionAttributeValues[":anteriorHora"], 20);
+  assert.equal(schedMock.calls().length, 0);
+});
+
+test("reservar comprueba el bloqueo dentro de la misma transacción", async () => {
+  ddbMock.on(GetCommand, { TableName: "reservas" }).resolves({ Item: {} });
+  ddbMock.on(GetCommand, { TableName: "catalogo" }).resolves({ Item: cancha });
+  ddbMock.on(TransactWriteCommand).resolves({});
+  const r = await handler(evento("POST /api/reservas", { complejoId: "c1", canchaId: "k1", fecha: manana, hora: 20 }));
+  assert.equal(r.statusCode, 200, r.body);
+  const check=ddbMock.commandCalls(TransactWriteCommand)[0].args[0].input.TransactItems.find((item) => item.ConditionCheck).ConditionCheck;
+  assert.match(check.ConditionExpression, /bloqueadoHasta <= :ahora/);
+  assert.equal(check.Key.pk, "USER#u1");
 });

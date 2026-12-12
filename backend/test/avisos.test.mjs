@@ -36,3 +36,14 @@ test("el reporte suma ingresos solo de reservas confirmadas", () => {
   assert.equal(r.noShow, 1);
   assert.equal(r.presenciales, 1);
 });
+
+test("las métricas incluyen reservas presenciales sin simular avisos al cliente", async () => {
+  const { metricaDeReserva } = await import("../evento-aviso.mjs");
+  const r = { id: "presencial", estado: "CONFIRMADA", fecha: "2099-01-01", hora: 12, origen: "PRESENCIAL" };
+  assert.equal(metricaDeReserva("INSERT", null, r), "Reservas");
+  assert.equal(metricaDeReserva("MODIFY", r, { ...r, estado: "CANCELADA" }), "Cancelaciones");
+  assert.equal(metricaDeReserva("MODIFY", r, { ...r, hora: 13 }), "Reprogramaciones");
+  assert.equal(metricaDeReserva("MODIFY", r, { ...r, estado: "NO_SHOW" }), "Inasistencias");
+  assert.equal(metricaDeReserva("MODIFY", r, r), null);
+  assert.equal(construirAviso("INSERT", null, r), null);
+});

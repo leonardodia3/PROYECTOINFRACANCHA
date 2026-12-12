@@ -50,3 +50,24 @@ test("el handler aplica origen, sesión y grupos", async () => {
   assert.equal((await h(evento("GET /api/x", "[cliente dueno]"))).statusCode, 200);
   assert.equal((await h(evento("GET /api/nada", "cliente"))).statusCode, 404);
 });
+
+const { validarFecha, validarHora } = await import("../lib/comun.mjs");
+test("rechaza días inexistentes y acepta años bisiestos", () => {
+  for (const fecha of ["2026-02-29", "2026-04-31", "2026-13-01", "no-fecha"]) {
+    assert.throws(() => validarFecha(fecha), { status: 400 });
+  }
+  assert.equal(validarFecha("2028-02-29"), "2028-02-29");
+});
+test("rechaza horas ausentes, booleanas y fuera de rango", () => {
+  for (const hora of [null, undefined, "", " ", false, [], 24, -1, 1.5]) {
+    assert.throws(() => validarHora(hora), { status: 400 });
+  }
+  assert.equal(validarHora(0), 0);
+  assert.equal(validarHora("23"), 23);
+});
+test("el cuerpo debe ser un objeto JSON", async () => {
+  const h = crearHandler({ "POST /api/x": { fn: async () => ({ ok: true }) } });
+  for (const body of ["null", "[]", "42", "\"texto\"", "{"]) {
+    assert.equal((await h(evento("POST /api/x", "cliente", { body }))).statusCode, 400);
+  }
+});

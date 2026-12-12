@@ -1,15 +1,11 @@
 // Lambda "Reservar / reprogramar / cancelar" [cliente: las suyas].
 // La transacción de DynamoDB garantiza que no haya dos reservas para el mismo horario.
 import { GetCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
-import { SchedulerClient, CreateScheduleCommand, DeleteScheduleCommand } from "@aws-sdk/client-scheduler";
 import {
   ddb, TABLA_RESERVAS, crearHandler, ErrorHttp, requerido, validarFecha, validarHora, claves,
-  indicesReserva, itemAuditoria, nuevoId, horasHasta, inicioDeSlot, textoLocalLima, HORAS_ANTES_RECORDATORIO,
+  indicesReserva, itemAuditoria, nuevoId, horasHasta, HORAS_ANTES_RECORDATORIO,
 } from "./lib/comun.mjs";
 import { obtenerCanchaPublica, horasDeAtencion } from "./lib/catalogo.mjs";
-
-const scheduler = new SchedulerClient({});
-const GRUPO_RECORDATORIOS = process.env.GRUPO_RECORDATORIOS;
 
 async function obtenerPerfil(sub) {
   const r = await ddb.send(new GetCommand({ TableName: TABLA_RESERVAS, Key: claves.perfil(sub) }));
@@ -17,7 +13,7 @@ async function obtenerPerfil(sub) {
 }
 
 async function obtenerReservaPropia(id, sub) {
-  const r = await ddb.send(new GetCommand({ TableName: TABLA_RESERVAS, Key: claves.reserva(id) }));
+  const r = await ddb.send(new GetCommand({ TableName: TABLA_RESERVAS, Key: claves.reserva(id), ConsistentRead: true }));
   if (!r.Item || r.Item.clienteId !== sub) throw new ErrorHttp(404, "Reserva no encontrada");
   return r.Item;
 }
@@ -25,33 +21,6 @@ async function obtenerReservaPropia(id, sub) {
 function validarHorario(cancha, fecha, hora) {
   if (!horasDeAtencion(cancha).includes(hora)) throw new ErrorHttp(400, "La cancha no atiende a esa hora");
   if (horasHasta(fecha, hora) <= 0) throw new ErrorHttp(400, "Ese horario ya pasó");
-}
-
-// ---------------------------------------------------------------- recordatorio en EventBridge Scheduler
-async function crearRecordatorio(reserva) {
-  const momento = new Date(inicioDeSlot(reserva.fecha, reserva.hora).getTime() - HORAS_ANTES_RECORDATORIO * 3600000);
-  if (momento.getTime() < Date.now() + 60000) return; // ya no hay tiempo para recordar
-  await scheduler.send(new CreateScheduleCommand({
-    Name: `rec-${reserva.id}`,
-    GroupName: GRUPO_RECORDATORIOS,
-    ScheduleExpression: `at(${textoLocalLima(momento)})`,
-    ScheduleExpressionTimezone: "America/Lima",
-    FlexibleTimeWindow: { Mode: "OFF" },
-    ActionAfterCompletion: "DELETE",
-    Target: {
-      Arn: process.env.COLA_AVISOS_ARN,
-      RoleArn: process.env.ROL_SCHEDULER_ARN,
-      Input: JSON.stringify({ tipo: "recordatorio", reservaId: reserva.id }),
-    },
-  }));
-}
-
-async function borrarRecordatorio(id) {
-  try {
-    await scheduler.send(new DeleteScheduleCommand({ Name: `rec-${id}`, GroupName: GRUPO_RECORDATORIOS }));
-  } catch (e) {
-    if (e.name !== "ResourceNotFoundException") throw e;
-  }
 }
 
 // ---------------------------------------------------------------- rutas
@@ -116,9 +85,13 @@ export const handler = crearHandler({
           },
           { Put: { TableName: TABLA_RESERVAS, Item: { ...claves.reserva(reserva.id), ...reserva, ...indicesReserva(reserva) } } },
           { Put: { TableName: TABLA_RESERVAS, Item: itemAuditoria(usuario.sub, "RESERVA_CREADA", { reservaId: reserva.id }) } },
+          { ConditionCheck: {
+            TableName: TABLA_RESERVAS, Key: claves.perfil(usuario.sub),
+            ConditionExpression: "attribute_not_exists(bloqueadoHasta) OR bloqueadoHasta <= :ahora",
+            ExpressionAttributeValues: { ":ahora": new Date().toISOString() },
+          } },
         ],
       }));
-      await crearRecordatorio(reserva);
       return { reserva };
     },
   },
@@ -136,6 +109,7 @@ export const handler = crearHandler({
       const cancha = await obtenerCanchaPublica(actual.complejoId, actual.canchaId);
       validarHorario(cancha, fecha, hora);
 
+      if (fecha === actual.fecha && hora === actual.hora) return { reserva: limpiar(actual) };
       const nueva = { ...actual, fecha, hora };
       const idx = indicesReserva(nueva);
       await ddb.send(new TransactWriteCommand({
@@ -160,8 +134,9 @@ export const handler = crearHandler({
               TableName: TABLA_RESERVAS,
               Key: claves.reserva(actual.id),
               UpdateExpression: "SET fecha = :f, hora = :h, gsi1sk = :c, gsi2sk = :c, gsi3pk = :m, gsi3sk = :c, reprogramadaEn = :t",
-              ConditionExpression: "estado = :conf",
+              ConditionExpression: "estado = :conf AND fecha = :anteriorFecha AND hora = :anteriorHora",
               ExpressionAttributeValues: {
+                ":anteriorFecha": actual.fecha, ":anteriorHora": actual.hora,
                 ":f": fecha, ":h": hora, ":c": idx.gsi2sk, ":m": idx.gsi3pk, ":t": new Date().toISOString(), ":conf": "CONFIRMADA",
               },
             },
@@ -169,8 +144,6 @@ export const handler = crearHandler({
           { Put: { TableName: TABLA_RESERVAS, Item: itemAuditoria(usuario.sub, "RESERVA_REPROGRAMADA", { reservaId: actual.id, fecha, hora }) } },
         ],
       }));
-      await borrarRecordatorio(actual.id);
-      await crearRecordatorio(nueva);
       return { reserva: limpiar(nueva) };
     },
   },
@@ -198,14 +171,13 @@ export const handler = crearHandler({
               TableName: TABLA_RESERVAS,
               Key: claves.reserva(actual.id),
               UpdateExpression: "SET estado = :c, canceladaPor = :q, canceladaEn = :t",
-              ConditionExpression: "estado = :conf",
-              ExpressionAttributeValues: { ":c": "CANCELADA", ":q": "cliente", ":t": new Date().toISOString(), ":conf": "CONFIRMADA" },
+              ConditionExpression: "estado = :conf AND fecha = :anteriorFecha AND hora = :anteriorHora",
+              ExpressionAttributeValues: { ":anteriorFecha": actual.fecha, ":anteriorHora": actual.hora, ":c": "CANCELADA", ":q": "cliente", ":t": new Date().toISOString(), ":conf": "CONFIRMADA" },
             },
           },
           { Put: { TableName: TABLA_RESERVAS, Item: itemAuditoria(usuario.sub, "RESERVA_CANCELADA", { reservaId: actual.id }) } },
         ],
       }));
-      await borrarRecordatorio(actual.id);
       return { ok: true };
     },
   },
