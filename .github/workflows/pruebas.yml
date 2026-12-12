@@ -1,83 +1,91 @@
 name: Pruebas
-
 on:
   push:
   pull_request:
     branches: [main]
   workflow_dispatch:
-
 permissions:
   contents: read
-
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   pruebas:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-
-      - name: Pruebas unitarias de Python
-        run: python -m unittest discover -s tests -v
-
-      - name: Pruebas HTTP con SQLite temporal
-        if: ${{ hashFiles('pruebas/test_local.py') != '' }}
-        run: python -m unittest discover -s pruebas -v
-
       - uses: actions/setup-node@v6
-        if: ${{ hashFiles('backend/package-lock.json') != '' }}
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: backend/package-lock.json
-
-      - name: Pruebas unitarias de Node.js
-        if: ${{ hashFiles('backend/package-lock.json') != '' }}
-        working-directory: backend
+      - name: Pruebas y reportes
         run: |
-          npm ci
-          npm test
-
+          mkdir -p reports
+          python -m unittest discover -s tests -v
+          python -m unittest discover -s pruebas -v
+          npm ci --prefix backend
+          node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=reports/node.xml backend/test/*.test.mjs
+          python scripts/verificar-frontend.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pruebas
+          path: reports/
+          retention-days: 14
   terraform:
     name: Validación de Terraform
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        carpeta: [infra, infra/bootstrap, infra/terraform/environments/staging]
     env:
       TF_IN_AUTOMATION: 'true'
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-
-      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+      - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.10.5'
           terraform_wrapper: false
-
-      - name: Formato de Terraform
+      - name: Formato
         run: terraform -chdir=infra fmt -check -recursive
-
-      - name: Validar staging
-        working-directory: infra/terraform/environments/staging
+      - name: Inicializar sin backend y validar
+        working-directory: ${{ matrix.carpeta }}
         run: |
-          terraform init -backend=false -input=false -lockfile=readonly
+          terraform init -backend=false -input=false -lockfile=readonly -no-color
           terraform validate -no-color
-
-      - name: Validar bootstrap
-        if: ${{ hashFiles('infra/bootstrap/main.tf') != '' }}
-        working-directory: infra/bootstrap
+  seguridad:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Instalar Checkov
+        run: pip install -r requirements-security.txt
+      - name: Analizar sin excepciones globales
         run: |
-          terraform init -backend=false -input=false -lockfile=readonly
-          terraform validate -no-color
-
-      - name: Validar aplicación AWS
-        if: ${{ hashFiles('infra/versiones.tf') != '' }}
-        working-directory: infra
-        run: |
-          terraform init -backend=false -input=false -lockfile=readonly
-          terraform validate -no-color
+          mkdir -p reports
+          python scripts/verificar-checkov.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checkov
+          path: |
+            reports/checkov.xml
+            reports/checkov.json
+            reports/checkov.stderr.log
+          retention-days: 14

@@ -1,0 +1,10 @@
+directory:
+  - .
+framework:
+  - terraform
+  - github_actions
+  - dockerfile
+  - secrets
+download-external-modules: false
+skip-download: true
+compact: true
