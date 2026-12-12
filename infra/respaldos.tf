@@ -80,6 +80,7 @@ resource "aws_iam_role_policy_attachment" "backup" {
 }
 
 resource "aws_backup_selection" "tablas" {
+  depends_on   = [aws_backup_region_settings.produccion, aws_backup_region_settings.recuperacion, aws_iam_role_policy_attachment.backup, aws_iam_role_policy.backup_claves]
   name         = "tablas-dynamodb"
   plan_id      = aws_backup_plan.tablas.id
   iam_role_arn = aws_iam_role.backup.arn

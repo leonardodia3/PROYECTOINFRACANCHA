@@ -78,11 +78,6 @@ locals {
       { Effect = "Allow", Action = ["dynamodb:Query", "dynamodb:PutItem"], Resource = local.tablas_arn.reservas },
       { Effect = "Allow", Action = ["cognito-idp:AdminAddUserToGroup", "cognito-idp:ListUsers", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser"], Resource = aws_cognito_user_pool.usuarios.arn },
     ]
-    # El ARN del pool no se puede usar aquí (el pool depende de esta Lambda), por eso userpool/*
-    post_registro = [
-      { Effect = "Allow", Action = ["cognito-idp:AdminAddUserToGroup"], Resource = "arn:aws:cognito-idp:us-east-1:${local.cuenta}:userpool/*" },
-      { Effect = "Allow", Action = ["dynamodb:PutItem"], Resource = local.tablas_arn.reservas },
-    ]
     evento_aviso = [
       { Effect = "Allow", Action = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule"], Resource = "arn:aws:scheduler:us-east-1:${local.cuenta}:schedule/${aws_scheduler_schedule_group.recordatorios.name}/*" },
       { Effect = "Allow", Action = ["iam:PassRole"], Resource = aws_iam_role.scheduler_recordatorios.arn },
@@ -145,7 +140,7 @@ resource "aws_lambda_function" "api" {
     variables = merge(local.env_tablas, { ORIGIN_SECRET = random_password.origen_secreto.result }, local.env_api_extra[each.key])
   }
 
-  depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy.lambda]
+  depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy.lambda, aws_iam_role_policy.lambda_clave, aws_iam_role_policy_attachment.xray]
 }
 
 # ---------------------------------------------------------------- Lambdas internas
@@ -169,7 +164,7 @@ resource "aws_lambda_function" "post_registro" {
   environment {
     variables = local.env_tablas
   }
-  depends_on = [aws_cloudwatch_log_group.lambda]
+  depends_on = [aws_cloudwatch_log_group.lambda["post_registro"], aws_iam_role_policy.post_registro, aws_iam_role_policy.lambda_clave["post_registro"], aws_iam_role_policy_attachment.xray["post_registro"]]
 }
 
 resource "aws_lambda_function" "evento_aviso" {
@@ -199,7 +194,7 @@ resource "aws_lambda_function" "evento_aviso" {
       ROL_SCHEDULER_ARN   = aws_iam_role.scheduler_recordatorios.arn
     })
   }
-  depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy.lambda]
+  depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy.lambda, aws_iam_role_policy.lambda_clave, aws_iam_role_policy_attachment.xray]
 }
 
 resource "aws_lambda_function" "envio_avisos" {
@@ -222,7 +217,7 @@ resource "aws_lambda_function" "envio_avisos" {
   environment {
     variables = merge(local.env_tablas, { SES_REMITENTE = var.ses_remitente, URL_APP = local.url_app })
   }
-  depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy.lambda]
+  depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy.lambda, aws_iam_role_policy.lambda_clave, aws_iam_role_policy_attachment.xray]
 }
 
 resource "aws_lambda_function" "exporta_usuarios" {
@@ -249,11 +244,22 @@ resource "aws_lambda_function" "exporta_usuarios" {
       REGION_RECUPERACION   = "us-east-2"
     }
   }
-  depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy.lambda]
+  depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy.lambda, aws_iam_role_policy.lambda_clave, aws_iam_role_policy_attachment.xray]
 }
 
 resource "aws_iam_role_policy_attachment" "xray" {
   for_each   = aws_iam_role.lambda
   role       = each.value.name
   policy_arn = "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
+}
+
+# Política separada para romper la dependencia circular pool → trigger → política.
+# El ARN wildcard queda acotado a la cuenta y región; el pool todavía no existe.
+resource "aws_iam_role_policy" "post_registro" {
+  name = "permisos-minimos"
+  role = aws_iam_role.lambda["post_registro"].id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [
+    { Effect = "Allow", Action = ["cognito-idp:AdminAddUserToGroup"], Resource = "arn:aws:cognito-idp:us-east-1:${local.cuenta}:userpool/*" },
+    { Effect = "Allow", Action = ["dynamodb:PutItem"], Resource = local.tablas_arn.reservas }
+  ] })
 }

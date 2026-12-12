@@ -135,3 +135,8 @@ moved {
   from = aws_apigatewayv2_route.rutas["GET /api/admin/auditoria"]
   to   = aws_apigatewayv2_route.privadas["GET /api/admin/auditoria"]
 }
+
+moved {
+  from = aws_iam_role_policy.lambda["post_registro"]
+  to   = aws_iam_role_policy.post_registro
+}

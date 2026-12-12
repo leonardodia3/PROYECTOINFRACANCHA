@@ -125,6 +125,7 @@ resource "aws_iam_role_policy" "scheduler_lambdas" {
 }
 
 resource "aws_scheduler_schedule" "exporta_usuarios" {
+  depends_on                   = [aws_iam_role_policy.scheduler_lambdas, aws_iam_role_policy.scheduler_clave, aws_iam_role_policy.scheduler_dlq]
   kms_key_arn                  = aws_kms_key.produccion.arn
   name                         = "${var.proyecto}-exporta-usuarios"
   schedule_expression          = "cron(30 3 * * ? *)"
@@ -200,10 +201,11 @@ resource "aws_lambda_function" "sonda" {
   environment {
     variables = { URL_SALUD = "${local.url_app}/api/health" } # vía CloudFront
   }
-  depends_on = [aws_cloudwatch_log_group.sonda]
+  depends_on = [aws_cloudwatch_log_group.sonda, aws_iam_role_policy.sonda, aws_iam_role_policy.sonda_clave, aws_iam_role_policy.sonda_dlq, aws_iam_role_policy_attachment.sonda_xray]
 }
 
 resource "aws_scheduler_schedule" "sonda" {
+  depends_on          = [aws_iam_role_policy.scheduler_lambdas, aws_iam_role_policy.scheduler_clave, aws_iam_role_policy.scheduler_dlq]
   kms_key_arn         = aws_kms_key.recuperacion.arn
   provider            = aws.recuperacion
   name                = "${var.proyecto}-sonda-cada-minuto"
