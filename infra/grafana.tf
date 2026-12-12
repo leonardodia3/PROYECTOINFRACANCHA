@@ -16,31 +16,60 @@ variable "grafana_principal_arn" {
   type        = string
   default     = ""
 }
+variable "grafana_crear_usuario_local" {
+  description = "Propuesta opcional: usuario técnico sin consola para obtener sesiones del rol Grafana; requiere revisión antes de habilitar"
+  type        = bool
+  default     = false
+}
+resource "aws_iam_user" "grafana_origen" {
+  count = var.grafana_crear_usuario_local ? 1 : 0
+  name  = "${var.proyecto}-grafana-origen"
+  path  = "/${var.proyecto}/"
+  tags  = { Uso = "Solo sesiones temporales del rol Grafana" }
+}
+resource "aws_iam_access_key" "grafana_origen" {
+  count = var.grafana_crear_usuario_local ? 1 : 0
+  user  = aws_iam_user.grafana_origen[0].name
+}
+locals {
+  grafana_activa    = var.grafana_crear_usuario_local || var.grafana_principal_arn != ""
+  grafana_principal = var.grafana_crear_usuario_local ? aws_iam_user.grafana_origen[0].arn : var.grafana_principal_arn
+}
 data "aws_iam_policy_document" "grafana_confianza" {
-  count = var.grafana_principal_arn != "" ? 1 : 0
+  count = local.grafana_activa ? 1 : 0
   statement {
     actions = ["sts:AssumeRole"]
     principals {
       type        = "AWS"
-      identifiers = [var.grafana_principal_arn]
+      identifiers = [local.grafana_principal]
     }
     condition {
       test     = "ArnEquals"
       variable = "aws:PrincipalArn"
-      values   = [var.grafana_principal_arn]
+      values   = [local.grafana_principal]
     }
   }
 }
 resource "aws_iam_role" "grafana" {
-  count              = var.grafana_principal_arn != "" ? 1 : 0
+  count              = local.grafana_activa ? 1 : 0
   name               = "${var.proyecto}-grafana-lectura"
   assume_role_policy = data.aws_iam_policy_document.grafana_confianza[0].json
 }
 resource "aws_iam_role_policy_attachment" "grafana" {
-  count      = var.grafana_principal_arn != "" ? 1 : 0
+  count      = local.grafana_activa ? 1 : 0
   role       = aws_iam_role.grafana[0].name
   policy_arn = aws_iam_policy.grafana_lectura.arn
 }
 output "grafana_rol_arn" {
   value = try(aws_iam_role.grafana[0].arn, null)
+}
+
+output "grafana_credenciales_origen" {
+  description = "Origen privado para STS; nunca publicar ni entregar directamente al contenedor Grafana"
+  sensitive   = true
+  value = var.grafana_crear_usuario_local ? {
+    AccessKeyId     = aws_iam_access_key.grafana_origen[0].id
+    SecretAccessKey = aws_iam_access_key.grafana_origen[0].secret
+    PrincipalArn    = aws_iam_user.grafana_origen[0].arn
+  } : null
 }

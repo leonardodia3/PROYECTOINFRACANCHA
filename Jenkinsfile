@@ -9,6 +9,7 @@ pipeline {
   parameters {
     booleanParam(name: 'DESPLEGAR', defaultValue: false, description: 'Planificar y solicitar aprobación para producción; solo main')
     booleanParam(name: 'BOOTSTRAP', defaultValue: false, description: 'Planificar bucket del estado; requiere aprobación independiente')
+    choice(name: 'ALCANCE', choices: ['aplicacion', 'solo-grafana', 'solo-presupuesto'], description: 'Los alcances aislados recuperan Grafana o presupuesto durante el bloqueo de CloudFront; siempre plan y aprobación')
     string(name: 'TF_STATE_BUCKET', defaultValue: '', description: 'Bucket existente o nombre esperado del bootstrap')
   }
   environment {
@@ -53,6 +54,7 @@ pipeline {
       when { expression { params.DESPLEGAR || params.BOOTSTRAP } }
       steps {
         script {
+          if (!(params.ALCANCE in ['aplicacion', 'solo-grafana', 'solo-presupuesto'])) { error('Alcance no permitido') }
           if (env.BRANCH_NAME != 'main') { error('Solo el trabajo multibranch main puede desplegar') }
           if (!params.TF_STATE_BUCKET.matches('[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]')) { error('Indica un bucket de estado válido') }
           env.STATE_BUCKET = params.TF_STATE_BUCKET
@@ -79,14 +81,22 @@ pipeline {
           sh 'npm ci --prefix backend --omit=dev'
           sh 'aws sts get-caller-identity --query Arn --output text'
           sh 'terraform -chdir=infra init -reconfigure -input=false -lockfile=readonly -backend-config="bucket=$STATE_BUCKET"'
-          sh 'terraform -chdir=infra plan -input=false -var-file="$TFVARS_FILE" -out=produccion.tfplan'
+          sh '''
+            if [ "$ALCANCE" = "solo-grafana" ]; then
+              terraform -chdir=infra plan -input=false -var-file="$TFVARS_FILE" -target=aws_iam_user.grafana_origen -target=aws_iam_access_key.grafana_origen -target=aws_iam_role.grafana -target=aws_iam_role_policy_attachment.grafana -out=produccion.tfplan
+            elif [ "$ALCANCE" = "solo-presupuesto" ]; then
+              terraform -chdir=infra plan -input=false -var-file="$TFVARS_FILE" -target=aws_budgets_budget.mensual -out=produccion.tfplan
+            else
+              terraform -chdir=infra plan -input=false -var-file="$TFVARS_FILE" -out=produccion.tfplan
+            fi
+          '''
           sh 'terraform -chdir=infra show -json produccion.tfplan | python scripts/resumir-plan.py --verificar-cuotas'
         }
       }
     }
     stage('Aprobación de producción') {
       when { expression { params.DESPLEGAR } }
-      steps { input message: 'Revisaste cuenta, regiones, recursos, destrucciones y costos del plan. ¿Autorizar apply y publicación?', ok: 'Autorizar producción' }
+      steps { input message: 'Revisaste cuenta, regiones, recursos, destrucciones y costos del plan. ¿Autorizar apply del alcance seleccionado (publicación solo para aplicación)?', ok: 'Autorizar producción' }
     }
     stage('Terraform apply') {
       when { expression { params.DESPLEGAR } }
@@ -98,7 +108,7 @@ pipeline {
       }
     }
     stage('Publicar frontend') {
-      when { expression { params.DESPLEGAR } }
+      when { expression { params.DESPLEGAR && params.ALCANCE == 'aplicacion' } }
       steps {
         withCredentials([file(credentialsId: 'cancha-go-aws', variable: 'AWS_CONFIG_FILE')]) {
           sh 'aws s3 sync frontend "s3://$(terraform -chdir=infra output -raw bucket_web)" --delete --exclude config.js --exclude config.ejemplo.js'
@@ -106,7 +116,7 @@ pipeline {
       }
     }
     stage('Invalidar CloudFront') {
-      when { expression { params.DESPLEGAR } }
+      when { expression { params.DESPLEGAR && params.ALCANCE == 'aplicacion' } }
       steps {
         withCredentials([file(credentialsId: 'cancha-go-aws', variable: 'AWS_CONFIG_FILE')]) {
           sh 'aws cloudfront create-invalidation --distribution-id "$(terraform -chdir=infra output -raw distribucion_id)" --paths "/*" --query Invalidation.Id --output text > reports/invalidation-id.txt'
@@ -115,7 +125,7 @@ pipeline {
       }
     }
     stage('Prueba de humo') {
-      when { expression { params.DESPLEGAR } }
+      when { expression { params.DESPLEGAR && params.ALCANCE == 'aplicacion' } }
       steps {
         withCredentials([file(credentialsId: 'cancha-go-aws', variable: 'AWS_CONFIG_FILE')]) {
           sh 'curl --fail --silent --show-error --retry 5 --retry-delay 10 "$(terraform -chdir=infra output -raw url_app)/api/health" > reports/health.json'

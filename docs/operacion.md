@@ -20,6 +20,8 @@ Después de crear el rol de lectura aprobado:
 python scripts/configurar-grafana-aws.py --rol-arn ARN_DEL_ROL_DE_LECTURA
 ```
 
+Root no puede asumir roles. Si la sesión actual es root, revisa [la propuesta mínima preparada](propuesta-acceso-grafana.md), desactivada por defecto.
+
 El comando asume ese rol mediante `cancha-go` y guarda solo las credenciales temporales resultantes en el archivo privado de Grafana. Renovar esta sesión no otorga permisos de escritura. Completa las variables `api_id` y `distribucion_id` con `terraform output grafana_contexto`. Reinicia Grafana si el SDK mantiene en caché la sesión anterior.
 
 Comprueba `/api/datasources/uid/cloudwatch/health` mediante una sesión autenticada y compara las dimensiones con `aws cloudwatch list-metrics --profile cancha-go`. Una conexión guardada no acredita acceso: debe devolver salud correcta y consultar métricas reales.
@@ -37,3 +39,11 @@ Sin Firebase no se crea la plataforma SNS FCM. SES conserva los avisos por corre
 Revisa los jobs y recovery points en las dos regiones. La prueba de restauración requiere autorización para crear una tabla de prueba y retirarla posteriormente. Documenta duración, número de registros, claves y consistencia; no declares RPO/RTO a partir de la mera configuración.
 
 No borres buckets, tablas, User Pools, volúmenes de Jenkins/Grafana ni estados para resolver un error. Si falla una ejecución, conserva el reporte y corrige la causa antes de repetirla.
+
+## Despliegue parcial y reanudación
+
+El 12 de diciembre de 2026 el bootstrap terminó, pero CloudFront rechazó crear la distribución porque AWS exige verificar la cuenta. El propietario ya solicitó esa verificación a Support. No se cambia el origen público ni se retira CloudFront para eludir ese bloqueo.
+
+El estado remoto conserva los recursos parciales. Al recibir confirmación de AWS, se vuelve a generar el plan por Jenkins en main, usando el mismo bucket y las variables privadas; nunca se vuelve a ejecutar desde estado vacío. Se contrastan las creaciones pendientes y cualquier cambio o destrucción antes de aprobar.
+
+Los alcances `solo-grafana` y `solo-presupuesto` son recuperaciones excepcionales del despliegue parcial con targets explícitos. Mantienen CI, validaciones y aprobación manual; omiten frontend y humo porque no son despliegues de aplicación. Para el presupuesto se usa correo directo, sin depender de la distribución o la clave de producción. La ejecución ordinaria sigue usando `ALCANCE=aplicacion` y un plan completo.

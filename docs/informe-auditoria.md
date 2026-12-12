@@ -1,6 +1,6 @@
 # Auditoría de Cancha Go — 12 de diciembre de 2026
 
-Este informe documenta la preparación del proyecto. Los reportes operativos finales y las capturas privadas se guardan en `reports/` y `evidencias/`; no se declara terminado un despliegue a partir de este documento.
+Estado: **despliegue parcial bloqueado por verificación de cuenta en CloudFront**. El propietario autorizó bootstrap y producción con sus costos; AWS Support ya recibió la solicitud de verificación. Los reportes privados completos están en `reports/` y las capturas en `evidencias/`.
 
 ## Hallazgos y correcciones
 
@@ -24,57 +24,52 @@ Este informe documenta la preparación del proyecto. Los reportes operativos fin
 | Cuota Lambda de 10 por región incompatible con reservas fijas | Concurrencia compartida en la demo y bloqueo del apply si la reserva no cabe en la cuota |
 | Filtros de Checkov en Windows incluían copias temporales | Wrapper que escanea todas las fuentes publicables y conserva hashes y códigos de salida |
 
-## Pruebas y verificaciones
+## Pruebas y CI verificadas
 
-Se ejecutaron 33 pruebas Node.js 22, 19 pruebas Python del prototipo y 2 pruebas HTTP del entorno SQLite. Pasaron. Se revisó la sintaxis JavaScript y las referencias HTML. Las tres raíces Terraform validan localmente; el proveedor AWS emite advertencias de atributos obsoletos, que no se ocultan.
+Pasaron 33 pruebas Node.js 22 y 19 Python del prototipo. Las pruebas HTTP locales son 2; se añadieron y aprobaron 3 pruebas de aislamiento de credenciales para la propuesta de Grafana. No equivalen a pruebas de integración de la aplicación desplegada. El frontend y las tres raíces Terraform validan; las advertencias de atributos obsoletos del proveedor permanecen visibles.
 
-El primer CI de la rama pasó pruebas y seguridad, pero falló en Terraform por checksums de Linux. Se conserva la ejecución fallida: [GitHub Actions](https://github.com/leonardodia3/PROYECTOINFRACANCHA/actions/runs/48948535595). El pipeline de Jenkins detuvo las etapas siguientes ante el fallo. Las ejecuciones exitosas posteriores deben acreditarse con sus enlaces y reportes, sin borrar estos resultados.
+CI de main que autorizó el despliegue: [48972442477](https://github.com/leonardodia3/PROYECTOINFRACANCHA/actions/runs/48972442477), commit `b945a61`. También pasaron el [push de la rama](https://github.com/leonardodia3/PROYECTOINFRACANCHA/actions/runs/48971579813) y su [PR](https://github.com/leonardodia3/PROYECTOINFRACANCHA/actions/runs/48971583840). Se conserva la [primera ejecución fallida](https://github.com/leonardodia3/PROYECTOINFRACANCHA/actions/runs/48948535595), corregida con checksums oficiales Linux/Windows. Las ejecuciones de la propuesta posterior se verifican por separado en Actions.
 
-CI posterior a la corrección: [ejecución exitosa 48968788310](https://github.com/leonardodia3/PROYECTOINFRACANCHA/actions/runs/48968788310), commit `7f40252`. Los cambios posteriores requieren su propia ejecución.
+Checkov 3.4.14 de la versión desplegada: Terraform 567 aprobados, 0 fallidos, 89 exceptuados; Dockerfile 103 aprobados y GitHub Actions 72 aprobados, sin errores de parseo. La propuesta IAM añadió dos recursos analizados: la validación local posterior pasó con 568 aprobados Terraform y las mismas 89 excepciones. Cada reporte conserva sus fuentes y hashes; no se mezclan conteos. [Justificaciones](checkov.md).
 
-Jenkins y Grafana arrancaron en Docker y sus contenedores respondieron saludables. El Jenkinsfile fue validado con el endpoint real del plugin declarativo. Grafana cargó su dashboard de 29 paneles; la conexión de CloudWatch requiere desplegar y asumir el rol de lectura.
+## Git y Jenkins
 
-Checkov conserva controles aprobados, fallidos, exceptuados y errores de parseo por framework. Los conteos definitivos se toman del reporte de la ejecución correspondiente; no se mezclan resultados que analizaron fuentes distintas o copias duplicadas. [Justificaciones por recurso](checkov.md).
+Se utilizó únicamente [el repositorio oficial](https://github.com/leonardodia3/PROYECTOINFRACANCHA). El [PR #1](https://github.com/leonardodia3/PROYECTOINFRACANCHA/pull/1) se integró preservando historial y commits Conventional Commits en español, sin force push. Raíz local: `cancha-go-github`; se conservaron las otras copias.
 
-## Git y archivos
+Resultados reales en Jenkins local, proyecto `cancha-go`:
 
-Repositorio: [leonardodia3/PROYECTOINFRACANCHA](https://github.com/leonardodia3/PROYECTOINFRACANCHA). [PR de la auditoría](https://github.com/leonardodia3/PROYECTOINFRACANCHA/pull/1). No se creó otro repositorio, no se usó force push y no se reescribieron mensajes del historial existente.
+| Trabajo | Resultado y alcance |
+|---|---|
+| Rama auditoría, build 1 | Falló al descargar un proveedor; detuvo etapas posteriores |
+| Rama auditoría, build 2 | SUCCESS: pruebas, Checkov, init, fmt y validate; sin despliegue |
+| main, build 1 | SUCCESS: validación del commit integrado; sin despliegue |
+| main, build 2 | SUCCESS: bootstrap, plan contrastado y autorización expresa; 12 creaciones |
+| main, build 3 | FAILURE: apply parcial; CloudFront devuelve 403 por verificación de cuenta; frontend y humo omitidos |
 
-Commits realizados hasta esta revisión:
+Jenkins responde en `http://127.0.0.1:8080/`. Credenciales, estados y planes no se publican ni se archivan como artefactos públicos. Los JSON/JUnit de pruebas y Checkov conservan resultados reales.
 
-```text
-2a5a86d fix(auth): aceptar grupos de Cognito serializados como JSON
-8218543 fix(reservas): comprobar la cancha dentro de la transacción
-d3eb17c fix(fotos): firmar el tipo de archivo sin checksum vacío
-45af3dc fix(admin): reconciliar aprobaciones interrumpidas por Cognito
-0dab806 ci(jenkins): separar etapas y reintentar descargas transitorias
-41e61df fix(infra): ordenar permisos y evitar el ciclo de Cognito
-7f40252 fix(aws): adaptar la concurrencia a las cuotas de la cuenta
-1cc0f28 fix(terraform): verificar proveedores para Windows y Linux
-21b43e6 chore(git): conservar las validaciones previas de main
-d591f8e ci(pipeline): separar validación y despliegue con aprobación
-677b63e feat(monitoreo): configurar Grafana con consultas de solo lectura
-90ce3d2 fix(infra): proteger datos y preparar notificaciones opcionales
-1e71560 build(node): fijar la ejecución del backend en Node 22
-3b1820e fix(reservas): asegurar concurrencia y reintentos de avisos
-5ae1e86 Valida Terraform en GitHub Actions
-565d7c5 Configura pruebas automáticas en GitHub Actions
-```
+## Estado AWS
 
-Los cambios comprenden backend y pruebas, restricciones de ejecución, Terraform, CI, Jenkins, Grafana, scripts y documentación. Los nuevos commits mantienen alcance coherente y descripción en español. Las variables privadas, estados, planes, dependencias, referencias y evidencias están excluidos de Git.
+El inventario previo encontró un bucket ajeno al proyecto, que se conservó. Después del apply, el estado remoto registra **106 instancias Terraform de producción**, incluidas `random_id` y `random_password`; no representan 106 servicios independientes. El bootstrap tiene 12 instancias adicionales. El respaldo privado del estado y el resumen por tipo están en `reports/`.
 
-## AWS, costos y evidencias
+Se crearon, entre otros, los buckets privados, roles y adjuntos IAM, WAF todavía sin distribución asociada, HTTP API todavía sin rutas operativas, la clave regional de recuperación, una bóveda, colas y la identidad SES. Aún faltan CloudFront y sus dependientes, incluidas las tablas y funciones de la aplicación. No se afirma que Cognito, las reservas, los respaldos o las alarmas de aplicación estén operativos.
 
-El inventario paginado con `cancha-go` no encontró recursos identificados como Cancha Go en las regiones elegidas. Se encontró un bucket ajeno al proyecto y se conservó. El inventario privado incluye la cantidad total consultada por servicio y las limitaciones del filtrado por nombre.
+SES devuelve `VerifiedForSendingStatus=true` y `VerificationStatus=SUCCESS`. Esto acredita el remitente, no el envío ni la recepción de avisos. Firebase permanece sin configurar.
 
-Se generaron planes iniciales sin aplicar, con estado local vacío, porque todavía no existe el backend remoto. El plan actualizado propone crear 12 recursos de bootstrap y 253 de producción, sin destrucciones. Sus conteos se conservan en `reports/plan-aws/*-resumen.json`. Un cambio posterior del código exige volver a planificar. Jenkins debe generar su propio plan con backend remoto después del bootstrap aprobado.
+CloudFront exige contactar a AWS Support para verificar la cuenta. La solicitud ya está pendiente. Se conservan el error y su Request ID en el reporte privado; no se repite apply hasta que AWS lo habilite. [Reanudación](operacion.md).
 
-La URL de la aplicación de AWS permanece pendiente de despliegue autorizado. No se verificaron aún Cognito, datos de DynamoDB, SNS/SES/FCM, respaldos reales ni rendimiento de carga en AWS. [Costos y supuestos](costos.md).
+## Grafana y propuesta de acceso
 
-Se capturaron nueve pantallas locales de registro, búsqueda, disponibilidad, reserva, cambio, cancelación, dueño, administración y salud; el manifiesto no registró errores JavaScript. [Organización de evidencias](evidencias.md).
+Grafana local está saludable en `http://127.0.0.1:3000/`, con 29 paneles. La simulación IAM permite leer métricas y deniega publicar métricas, escribir S3, borrar DynamoDB o terminar EC2. Sin embargo, AWS rechazó asumir el rol desde la sesión root actual: **la conexión con CloudWatch no está verificada** y no hay métricas de aplicación acreditadas.
 
-## Pendientes antes de declarar completo el objetivo
+El usuario pidió preparar un acceso mínimo para revisión. La [propuesta](propuesta-acceso-grafana.md) está desactivada: su plan aislado crea un usuario técnico sin consola y una clave de origen, y actualiza la confianza del rol existente. No se han creado esos dos recursos ni entregado claves a Grafana. Solo las sesiones STS de una hora llegarían al contenedor.
 
-Obtener Jenkins exitoso y repetir CI para el último commit, revisar el plan final y autorizar bootstrap/producción por separado. Después se debe comprobar la URL real, los tres roles, las transacciones y avisos, el rol de Grafana, las métricas y los respaldos. SES y Firebase se acreditan solo si su configuración externa está activa. La carga de 300/500 usuarios y cualquier destrucción necesitan autorización independiente.
+## Costos y evidencias
 
-No se han elaborado diapositivas ni se han inventado métricas, porcentajes de disponibilidad, resultados o capturas de AWS.
+Los componentes parciales ya pueden generar cargos. El presupuesto de 40 USD quedó inicialmente pendiente por una dependencia de SNS/KMS/CloudFront; se preparó su correo directo y el alcance aislado de Jenkins para recuperarlo. No se presenta como activo hasta verificar su creación. [Costos y supuestos](costos.md). Budget es una alerta, no un límite de gasto.
+
+Se guardaron nueve pantallas funcionales locales, el diagrama en alta resolución y capturas reales de repositorio, PR, CI, Jenkins, reportes de pruebas y Grafana. El índice privado distingue el entorno y el estado de cada evidencia. [Organización](evidencias.md). Las pantallas locales no acreditan una aplicación AWS. No se simularon consolas ni se rellenaron métricas sin datos.
+
+## Pendientes
+
+Esperar la habilitación de CloudFront por AWS Support, revisar por separado la propuesta de identidad Grafana, completar el apply y publicar mediante Jenkins. Luego comprobar URL y salud, registro/login y tres roles, transacciones, avisos, métricas y respaldos reales. La carga de 300/500 usuarios y las destrucciones conservan su autorización independiente. No se han elaborado diapositivas.

@@ -4,7 +4,7 @@ Cancha Go permite buscar canchas deportivas, consultar horarios y gestionar rese
 
 La reserva por llamadas o mensajes exige coordinar disponibilidad y favorece cruces de horario. Aquí cada horario se ocupa mediante una transacción: una segunda reserva del mismo slot obtiene 409. Esta es la problemática que aborda el software; no se atribuyen entrevistas ni cifras de uso que no se hayan obtenido.
 
-**Estado verificable:** revisa [el informe de auditoría](docs/informe-auditoria.md). Un plan exitoso, una captura local o un análisis estático no acreditan por sí solos un despliegue de AWS. Los resultados de CI están en [GitHub Actions](https://github.com/leonardodia3/PROYECTOINFRACANCHA/actions).
+**Estado al 12/12/2026:** bootstrap completado por Jenkins; producción parcial y detenida por verificación de cuenta exigida por CloudFront. AWS Support ya fue contactado. Todavía no existe una URL de aplicación verificable. [Estado y evidencias](docs/informe-auditoria.md) · [Propuesta de acceso mínimo para Grafana, sin aplicar](docs/propuesta-acceso-grafana.md) · [GitHub Actions](https://github.com/leonardodia3/PROYECTOINFRACANCHA/actions).
 
 ![Arquitectura definida en Terraform](docs/arquitectura-actual.svg)
 

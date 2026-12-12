@@ -34,3 +34,9 @@ Se desactivaron métricas detalladas por ruta de HTTP API para evitar multiplica
 El script k6 conserva el pico de 300 y el escenario de 500 usuarios, con una petición cada 6 segundos por usuario. La segunda cifra representa aproximadamente 83,33 peticiones/s en el patrón del script, sin contar latencia. Es un objetivo de diseño; la prueba necesita autorización independiente y un reporte medido.
 
 Antes del primer apply se revisan el plan y el inventario, incluida cualquier destrucción. Bootstrap y aplicación requieren aprobaciones distintas. La autorización de despliegue no autoriza una carga de 300/500 usuarios, destruir infraestructura ni habilitar servicios opcionales no revisados.
+
+## Estado parcial y cargos mientras se espera a AWS
+
+CloudFront bloqueó la creación por verificación de cuenta y producción quedó parcial. El estado registra una clave KMS de recuperación, WAF con cuatro reglas y una alarma estándar; su equivalente mensual de referencia es **10,10 USD**, más almacenamiento, solicitudes y demás consumo variable. El cálculo con Decimal se conserva en `reports/costos-parciales.json`. No es la factura acumulada: el tiempo efectivo se prorratea y todavía no hay métricas de negocio emitidas por la aplicación.
+
+El presupuesto de 40 USD quedó pendiente en el primer apply. La configuración se corrigió para enviar avisos directamente al correo técnico y poder recuperarlo con un plan aislado de Jenkins, sin depender de CloudFront. Solo el reporte de la ejecución y la consulta a Budgets acreditan que esté activo. No se destruyen recursos para evitar cargos sin autorización del propietario.
